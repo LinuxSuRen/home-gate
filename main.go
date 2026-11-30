@@ -32,7 +32,8 @@ func main() {
 
 	addr := flag.String("addr", ":8080", "监听地址")
 	dataDir := flag.String("data", "./data", "数据目录（SQLite）")
-	issuer := flag.String("issuer", "", "外部可达基础地址（如 https://gate.example.com），默认按请求 Host 推断")
+	issuer := flag.String("issuer", "", "主 issuer / 外部可达基础地址（如 http://115.190.122.223:7990），默认按请求 Host 推断")
+	issuerAliases := flag.String("issuer-aliases", "", "额外允许的 issuer 地址（逗号分隔），按请求 Host 命中，如 http://raspberrypi.local")
 	role := flag.String("role", "portal", "运行角色：portal（门户+可选隧道 agent）/ relay（公网网关）")
 	relayURL := flag.String("relay-url", "", "relay 的 WebSocket 地址；非空时启用出站隧道 agent，如 wss://relay.example.com/_gate/tunnel")
 	registerToken := flag.String("register-token", "", "隧道注册令牌（relay 与 agent 必须一致）")
@@ -95,7 +96,7 @@ func main() {
 		log.Fatalf("初始化签名密钥失败: %v", err)
 	}
 
-	srv := httpserver.New(db, tm, *issuer, version.Version)
+	srv := httpserver.New(db, tm, *issuer, version.Version, splitNonEmpty(*issuerAliases)...)
 
 	if *relayURL != "" {
 		if *registerToken == "" {
@@ -147,7 +148,9 @@ func (p *routeProvider) Routes() []relay.RouteDecl {
 	}
 	out := make([]relay.RouteDecl, 0, len(routes))
 	for _, rt := range routes {
-		out = append(out, relay.RouteDecl{Host: rt.Host, Target: rt.Target})
+		out = append(out, relay.RouteDecl{
+			Host: rt.Host, Path: rt.Path, Target: rt.Target, Remark: rt.Remark,
+		})
 	}
 	return out
 }

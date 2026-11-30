@@ -32,6 +32,11 @@ func Open(path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 旧版本 host 上有单列唯一索引；现在同一个 host 可以挂多个 path 路由，
+	// 必须先删掉旧索引，否则复合唯一索引无法建立。
+	if err := gdb.Exec("DROP INDEX IF EXISTS idx_proxy_routes_host").Error; err != nil {
+		return nil, err
+	}
 	if err := gdb.AutoMigrate(
 		&model.User{}, &model.Group{}, &model.Session{}, &model.Client{},
 		&model.InitialToken{}, &model.SigningKey{}, &model.AuthCode{},
@@ -223,20 +228,21 @@ func (d *DB) ListClients() ([]model.Client, error) {
 // ListProxyRoutes 返回全部路由（含停用项，供管理端展示）。
 func (d *DB) ListProxyRoutes() ([]model.ProxyRoute, error) {
 	var rs []model.ProxyRoute
-	err := d.Order("host").Find(&rs).Error
+	err := d.Order("host, path").Find(&rs).Error
 	return rs, err
 }
 
 // ListActiveProxyRoutes 返回启用的路由（供隧道 agent 注册）。
 func (d *DB) ListActiveProxyRoutes() ([]model.ProxyRoute, error) {
 	var rs []model.ProxyRoute
-	err := d.Where("active = ?", true).Order("host").Find(&rs).Error
+	err := d.Where("active = ?", true).Order("host, path").Find(&rs).Error
 	return rs, err
 }
 
-func (d *DB) FindProxyRoute(host string) (*model.ProxyRoute, error) {
+// FindProxyRoute 按 host+path 查重；path 为空表示根路径路由。
+func (d *DB) FindProxyRoute(host, routePath string) (*model.ProxyRoute, error) {
 	var r model.ProxyRoute
-	err := d.Where("host = ?", host).First(&r).Error
+	err := d.Where("host = ? AND path = ?", host, routePath).First(&r).Error
 	return &r, err
 }
 

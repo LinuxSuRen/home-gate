@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,18 +21,54 @@ const (
 	refreshTokenTTL = 30 * 24 * time.Hour
 )
 
-// baseURL 外部可达基础地址；未配置 issuer 时按请求 Host 推断。
-func (s *Server) baseURL(r *http.Request) string {
-	if s.issuer != "" {
-		return s.issuer
-	}
+// requestBaseKey 从请求推导 scheme://host（去掉默认端口、忽略大小写），用于匹配 issuer 别名。
+func requestBaseKey(r *http.Request) string {
 	scheme := "http"
 	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		scheme = proto
+		scheme = strings.ToLower(strings.TrimSpace(strings.SplitN(proto, ",", 2)[0]))
 	} else if r.TLS != nil {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host
+	host := strings.ToLower(r.Host)
+	if h, p, err := net.SplitHostPort(host); err == nil {
+		if (scheme == "http" && p == "80") || (scheme == "https" && p == "443") {
+			host = h
+		}
+	}
+	return scheme + "://" + host
+}
+
+// normalizeIssuerURL 校验并规整配置的 issuer/别名：只接受 http(s) 绝对地址，去掉尾斜杠与默认端口。
+func normalizeIssuerURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	if h, p, err := net.SplitHostPort(host); err == nil {
+		if (u.Scheme == "http" && p == "80") || (u.Scheme == "https" && p == "443") {
+			host = h
+		}
+	}
+	return u.Scheme + "://" + host + strings.TrimSuffix(u.Path, "/")
+}
+
+// baseURL 外部可达基础地址。配置了主 issuer 时，仅当请求 Host 命中显式登记的别名时
+// 才返回别名（本地访问），否则一律返回主 issuer（公网访问），保证 iss 可信且可控。
+// 未配置 issuer 时按请求 Host 推断（兼容旧部署）。
+func (s *Server) baseURL(r *http.Request) string {
+	if s.issuer != "" {
+		if alias, ok := s.issuerAliases[requestBaseKey(r)]; ok {
+			return alias
+		}
+		return s.issuer
+	}
+	return requestBaseKey(r)
 }
 
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +109,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	client, err := s.db.FindClient(clientID)
 	if err != nil || !client.Active {
-	 authorizeError(w, r, redirectURI, "invalid_client", "客户端不存在或已停用")
+		authorizeError(w, r, redirectURI, "invalid_client", "客户端不存在或已停用")
 		return
 	}
 	if !redirectURIAllowed(parseRedirectURIs(client.RedirectURIs), redirectURI) {
@@ -119,7 +156,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		RedirectURI: redirectURI, Scope: scope,
 		Nonce: q.Get("nonce"), CodeChallenge: challenge,
 		CodeChallengeMethod: method,
-		ExpiresAt: time.Now().Add(authCodeTTL),
+		ExpiresAt:           time.Now().Add(authCodeTTL),
 	}
 	if err := s.db.Create(ac).Error; err != nil {
 		authorizeError(w, r, redirectURI, "server_error", "服务内部错误")
@@ -336,7 +373,7 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusUnauthorized, "invalid_token", "缺少 access token")
 		return
 	}
-	claims, err := s.tm.Parse(strings.TrimPrefix(auth, "Bearer "), s.issuer, "")
+	claims, err := s.tm.Parse(strings.TrimPrefix(auth, "Bearer "), s.baseURL(r), "")
 	if err != nil || !scopeHas(claims.Scope, "openid") {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		apiError(w, http.StatusUnauthorized, "invalid_token", "access token 无效")

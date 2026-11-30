@@ -91,9 +91,10 @@ type AppLink struct {
 // 与 OAuth Client 通过 ClientID 弱关联：并非所有被暴露的服务都接入了 SSO。
 type ProxyRoute struct {
 	ID        uint      `gorm:"primarykey" json:"id"`
-	Host      string    `gorm:"uniqueIndex;size:255" json:"host"` // 对外域名，如 media.example.com（不含协议/端口）
-	Target    string    `gorm:"size:512" json:"target"`           // self 或 http://192.168.1.10:8096
-	ClientID  string    `gorm:"size:64" json:"client_id"`         // 可选：关联的 OIDC 客户端
+	Host      string    `gorm:"uniqueIndex:idx_proxy_routes_host_path;size:255" json:"host"`                     // 对外域名，如 115.190.122.223:7990
+	Path      string    `gorm:"uniqueIndex:idx_proxy_routes_host_path;size:255;not null;default:''" json:"path"` // 对外路径前缀，如 /media；空表示根路径
+	Target    string    `gorm:"size:512" json:"target"`                                                          // self 或 http://192.168.1.10:8096
+	ClientID  string    `gorm:"size:64" json:"client_id"`                                                        // 可选：关联的 OIDC 客户端
 	Remark    string    `gorm:"size:256" json:"remark"`
 	Active    bool      `json:"active"`
 	CreatedAt time.Time `json:"created_at"`

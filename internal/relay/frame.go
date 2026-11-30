@@ -16,23 +16,27 @@ const (
 
 // RouteDecl 一条域名路由声明。Target 为 "self" 表示交给门户自身处理，
 // 否则为家庭内网可达的 http(s) 上游地址。
+// Path 为对外路径前缀（可为空，表示匹配该 host 的全部路径）；Remark 仅用于公网只读卡片展示。
 type RouteDecl struct {
 	Host   string `json:"host"`
+	Path   string `json:"path,omitempty"`
 	Target string `json:"target"`
+	Remark string `json:"remark,omitempty"`
 }
 
 // Frame 隧道上的消息。请求/响应体用 []byte，encoding/json 自动 base64 编码。
 type Frame struct {
-	Type    string      `json:"type"`
-	ID      string      `json:"id,omitempty"`
-	AgentID string      `json:"agent_id,omitempty"`
-	Token   string      `json:"token,omitempty"`
-	Routes  []RouteDecl `json:"routes,omitempty"`
-	Method  string      `json:"method,omitempty"`
-	Host    string      `json:"host,omitempty"`
-	Path    string      `json:"path,omitempty"` // 含 query，如 /oauth2/authorize?x=1
-	Headers http.Header `json:"headers,omitempty"`
-	Body    []byte      `json:"body,omitempty"`
-	Status  int         `json:"status,omitempty"`
-	Message string      `json:"message,omitempty"`
+	Type      string      `json:"type"`
+	ID        string      `json:"id,omitempty"`
+	AgentID   string      `json:"agent_id,omitempty"`
+	Token     string      `json:"token,omitempty"`
+	Routes    []RouteDecl `json:"routes,omitempty"`
+	Method    string      `json:"method,omitempty"`
+	Host      string      `json:"host,omitempty"`
+	Path      string      `json:"path,omitempty"`       // 转发给上游的路径（已去掉路由前缀），含 query
+	RoutePath string      `json:"route_path,omitempty"` // 命中的路由前缀，agent 据此选中具体路由
+	Headers   http.Header `json:"headers,omitempty"`
+	Body      []byte      `json:"body,omitempty"`
+	Status    int         `json:"status,omitempty"`
+	Message   string      `json:"message,omitempty"`
 }

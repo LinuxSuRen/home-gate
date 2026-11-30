@@ -157,6 +157,7 @@ func PrintUsage(w io.Writer) {
 
   sudo ./home-gate install-service -name home-gate-portal \
     -role=portal -issuer http://115.190.122.223:7990 \
+    -issuer-aliases http://raspberrypi.local \
     -relay-url ws://115.190.122.223:7990/_gate/tunnel -register-token 1234
 `)
 }

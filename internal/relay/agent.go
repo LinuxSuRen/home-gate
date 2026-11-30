@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +33,7 @@ type Agent struct {
 	log      *log.Logger
 
 	mu     sync.RWMutex
-	routes map[string]string // host -> target
+	routes map[string]string // host\x00path -> target
 }
 
 func NewAgent(relayURL, token, id string, handler http.Handler, provider RouteProvider) *Agent {
@@ -60,18 +61,22 @@ func (a *Agent) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		start := time.Now()
 		err := a.runOnce(ctx)
 		if ctx.Err() != nil {
 			return nil
+		}
+		// 稳定连接后重置退避，避免偶发断线也要等上一轮累积的 30 秒。
+		if time.Since(start) >= 30*time.Second {
+			backoff = time.Second
+		} else if backoff < 30*time.Second {
+			backoff *= 2
 		}
 		a.log.Printf("relay agent: 连接断开（%v），%s 后重连", err, backoff)
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(backoff):
-		}
-		if backoff < 30*time.Second {
-			backoff *= 2
 		}
 	}
 }
@@ -152,32 +157,45 @@ func (a *Agent) setRoutes(decls []RouteDecl) {
 	out := map[string]string{}
 	for _, d := range decls {
 		host := NormalizeRouteKey(d.Host)
-		target, err := NormalizeTarget(d.Target)
-		if host == "" || err != nil {
-			a.log.Printf("relay agent: 跳过非法路由 %q -> %q: %v", d.Host, d.Target, err)
+		p, pathErr := NormalizeRoutePath(d.Path)
+		target, targetErr := NormalizeTarget(d.Target)
+		if host == "" || pathErr != nil || targetErr != nil {
+			a.log.Printf("relay agent: 跳过非法路由 %q%s -> %q: %v %v", d.Host, d.Path, d.Target, pathErr, targetErr)
 			continue
 		}
-		out[host] = target
+		out[routeKey(host, p)] = target
 	}
 	a.mu.Lock()
 	a.routes = out
 	a.mu.Unlock()
 }
 
-func (a *Agent) lookup(host string) (string, bool) {
+func (a *Agent) lookup(host, routePath string) (string, bool) {
+	full := NormalizeRouteKey(host)
+	bare := NormalizeHost(host)
+
 	a.mu.RLock()
-	target, ok := a.routes[NormalizeRouteKey(host)]
-	if !ok {
-		target, ok = a.routes[NormalizeHost(host)]
+	defer a.mu.RUnlock()
+	if target, ok := a.routes[routeKey(full, routePath)]; ok {
+		return target, true
 	}
-	a.mu.RUnlock()
+	// 兼容未传 route_path 的旧 relay：回退到该 host 的根路由。
+	if routePath != "" {
+		if target, ok := a.routes[routeKey(full, "")]; ok {
+			return target, true
+		}
+	}
+	if target, ok := a.routes[routeKey(bare, routePath)]; ok {
+		return target, true
+	}
+	target, ok := a.routes[routeKey(bare, "")]
 	return target, ok
 }
 
 func (a *Agent) serve(conn *WSConn, f *Frame) {
 	resp := &Frame{Type: FrameResponse, ID: f.ID, Status: http.StatusOK}
 	host := NormalizeRouteKey(f.Host)
-	target, ok := a.lookup(host)
+	target, ok := a.lookup(host, f.RoutePath)
 	switch {
 	case !ok:
 		resp.Status = http.StatusNotFound
@@ -244,6 +262,19 @@ func (a *Agent) serveUpstream(host, target string, f *Frame, resp *Frame) {
 	}
 	req.Host = host // 保留浏览器看到的域名，便于上游生成正确的绝对地址
 	req.Header = cloneHeader(f.Headers)
+	req.Header.Del("X-Gate-Public-Relay") // 仅供门户前端识别公网来源，不下发给内网应用
+
+	// 挂在路径前缀下的上游应用（典型是 SPA）通常把资源写成根路径 /assets/...、/api/...，
+	// 浏览器会绕过前缀直接请求域名根目录，落到别的路由上。这里把响应里的绝对 URL
+	// 补上前缀，使后续请求继续命中同一条路由。target=self 的门户不需要改写。
+	prefix := f.RoutePath
+	if !strings.HasPrefix(prefix, "/") || strings.HasPrefix(prefix, "//") {
+		prefix = ""
+	}
+	rewrite := prefix != "" && target != "self"
+	if rewrite {
+		req.Header.Set("Accept-Encoding", "identity") // 压缩后无法安全改写正文
+	}
 
 	res, err := a.client.Do(req)
 	if err != nil {
@@ -255,7 +286,50 @@ func (a *Agent) serveUpstream(host, target string, f *Frame, resp *Frame) {
 	body, _ := io.ReadAll(res.Body)
 	resp.Status = res.StatusCode
 	resp.Headers = cleanResponseHeaders(res.Header)
+	if rewrite {
+		body = rewriteSubpath(body, res.Header.Get("Content-Type"), prefix)
+		if loc := resp.Headers.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, prefix+"/") {
+			resp.Headers.Set("Location", prefix+loc)
+		}
+		resp.Headers.Set("Content-Length", strconv.Itoa(len(body)))
+		resp.Headers.Del("Content-Encoding")
+		resp.Headers.Del("Etag") // 正文已改写，原校验值不再可信
+	}
 	resp.Body = body
+}
+
+// rewriteSubpath 给挂在前缀下的上游响应补 URL 前缀。只处理 HTML/JS/CSS 文本，
+// 避免误伤 JSON、图片等非文本资源。只替换已知的应用根路径，不碰 /sys/、/boot/ 等
+// 系统文件路径。
+func rewriteSubpath(body []byte, contentType, prefix string) []byte {
+	if prefix == "" || len(body) == 0 {
+		return body
+	}
+	mt := strings.ToLower(strings.SplitN(contentType, ";", 2)[0])
+	text := string(body)
+	switch {
+	case strings.Contains(mt, "html"):
+		for _, attr := range []string{"src=", "href=", "action="} {
+			for _, q := range []string{`"`, `'`} {
+				old, newVal := attr+q+"/", attr+q+prefix+"/"
+				text = strings.ReplaceAll(text, old, newVal)
+				text = strings.ReplaceAll(text, attr+q+prefix+prefix+"/", newVal) // 避免重复加前缀
+			}
+		}
+	case strings.Contains(mt, "javascript") || strings.Contains(mt, "ecmascript"):
+		for _, p := range []string{"/api/", "/assets/", "/oauth/", "/logo.svg"} {
+			for _, q := range []string{"`", `"`, `'`} {
+				text = strings.ReplaceAll(text, q+p, q+prefix+p)
+				text = strings.ReplaceAll(text, q+prefix+prefix+p, q+prefix+p)
+			}
+		}
+	case strings.Contains(mt, "css"):
+		text = strings.ReplaceAll(text, "url(/", "url("+prefix+"/")
+		text = strings.ReplaceAll(text, "url("+prefix+prefix+"/", "url("+prefix+"/")
+	default:
+		return body
+	}
+	return []byte(text)
 }
 
 // XFF 取 X-Forwarded-For 的第一个地址（relay 注入的浏览器 IP）。

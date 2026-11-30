@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -39,6 +40,25 @@ func NormalizeRouteKey(raw string) string {
 	return raw
 }
 
+// NormalizeRoutePath 把对外路径规整为前缀：空表示匹配该 host 的全部路径。
+// 路径前缀不含 query，也不含尾部斜杠（根路径 "/" 规整为空）。
+func NormalizeRoutePath(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "/" {
+		return "", nil
+	}
+	if !strings.HasPrefix(raw, "/") {
+		return "", fmt.Errorf("路由路径必须以 / 开头: %q", raw)
+	}
+	if strings.ContainsAny(raw, "?#*") || strings.ContainsAny(raw, "\x00\r\n\t ") {
+		return "", fmt.Errorf("路由路径不能包含 ?、#、通配符或空白: %q", raw)
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+// routeKey 把 host 与路径前缀合成注册表键；\x00 不会出现在两者中。
+func routeKey(host, path string) string { return NormalizeRouteKey(host) + "\x00" + path }
+
 // NormalizeHost 忽略端口，只保留主机名/IP；用于"未显式注册端口"的回退匹配。
 func NormalizeHost(host string) string {
 	key := NormalizeRouteKey(host)
@@ -67,13 +87,13 @@ func NormalizeTarget(target string) (string, error) {
 	return strings.TrimSuffix(u.String(), "/"), nil
 }
 
-// Session 是一条隧道连接及其占用的域名。
+// Session 是一条隧道连接及其占用的域名/路径。
 type Session struct {
 	ID   string
 	Conn *WSConn
 
 	mu      sync.Mutex
-	hosts   map[string]bool
+	hosts   map[string]bool // 复合键 host\x00path
 	pending map[string]chan *Frame
 }
 
@@ -131,13 +151,38 @@ func (s *Session) failPending() {
 	}
 }
 
-// Registry 保存 host -> 隧道会话 的路由表。
+// RouteInfo 是公网只读卡片页需要的最小路由信息，不暴露内网上游地址。
+type RouteInfo struct {
+	Host    string `json:"host"`
+	Path    string `json:"path"`
+	Remark  string `json:"remark"`
+	AgentID string `json:"agent_id"`
+}
+
+type routeEntry struct {
+	host   string
+	path   string
+	target string
+	remark string
+	sess   *Session
+}
+
+// RouteMatch 是一次请求命中的路由及其前缀，供 relay 剥离前缀并传给 agent。
+type RouteMatch struct {
+	Session *Session
+	Host    string
+	Path    string
+	Target  string
+	Remark  string
+}
+
+// Registry 保存 host+path -> 隧道会话 的路由表。
 type Registry struct {
 	mu       sync.RWMutex
 	token    string
 	allowed  map[string]bool // 空表示不限制（仍要求注册令牌）
 	sessions map[string]*Session
-	routes   map[string]*Session
+	routes   map[string]*routeEntry
 	seq      uint64
 }
 
@@ -151,33 +196,47 @@ func NewRegistry(token string, allowedHosts []string) *Registry {
 	}
 	return &Registry{
 		token: token, allowed: allowed,
-		sessions: map[string]*Session{}, routes: map[string]*Session{},
+		sessions: map[string]*Session{}, routes: map[string]*routeEntry{},
 	}
 }
 
-// Register 校验令牌并（重新）注册域名路由。相同 agentID 再次注册会替换旧连接。
+type registeredRoute struct {
+	key    string
+	host   string
+	path   string
+	target string
+	remark string
+}
+
+// Register 校验令牌并（重新）注册域名/路径路由。相同 agentID 再次注册会替换旧连接。
 func (r *Registry) Register(conn *WSConn, agentID, token string, decls []RouteDecl) (string, error) {
 	if subtle.ConstantTimeCompare([]byte(token), []byte(r.token)) != 1 {
 		return "", fmt.Errorf("invalid registration token")
 	}
 
 	agentID = sanitizeAgentID(agentID)
-	routes := make([]string, 0, len(decls))
+	routes := make([]registeredRoute, 0, len(decls))
 	seen := map[string]bool{}
 	for _, d := range decls {
 		host := NormalizeRouteKey(d.Host)
 		if host == "" {
 			return "", fmt.Errorf("invalid host: %q", d.Host)
 		}
-		if _, err := NormalizeTarget(d.Target); err != nil {
+		path, err := NormalizeRoutePath(d.Path)
+		if err != nil {
+			return "", fmt.Errorf("host %s: %w", host, err)
+		}
+		target, err := NormalizeTarget(d.Target)
+		if err != nil {
 			return "", fmt.Errorf("host %s: %w", host, err)
 		}
 		if len(r.allowed) > 0 && !r.allowed[host] && !r.allowed[NormalizeHost(host)] {
 			return "", fmt.Errorf("host %s is not allowed", host)
 		}
-		if !seen[host] {
-			seen[host] = true
-			routes = append(routes, host)
+		key := routeKey(host, path)
+		if !seen[key] {
+			seen[key] = true
+			routes = append(routes, registeredRoute{key: key, host: host, path: path, target: target, remark: d.Remark})
 		}
 	}
 
@@ -191,15 +250,15 @@ func (r *Registry) Register(conn *WSConn, agentID, token string, decls []RouteDe
 	}
 	s, exists := r.sessions[agentID]
 	// 先校验冲突再改动现有路由，避免注册失败时把旧路由清掉。
-	for _, h := range routes {
-		if owner, ok := r.routes[h]; ok && (!exists || owner != s) {
-			return "", fmt.Errorf("host %s is already owned by agent %s", h, owner.ID)
+	for _, rt := range routes {
+		if owner, ok := r.routes[rt.key]; ok && (!exists || owner.sess != s) {
+			return "", fmt.Errorf("route %s%s is already owned by agent %s", rt.host, rt.path, owner.sess.ID)
 		}
 	}
 	if exists {
-		for h := range s.hosts {
-			if r.routes[h] == s {
-				delete(r.routes, h)
+		for k := range s.hosts {
+			if r.routes[k].sess == s {
+				delete(r.routes, k)
 			}
 		}
 		if s.Conn != conn {
@@ -210,9 +269,11 @@ func (r *Registry) Register(conn *WSConn, agentID, token string, decls []RouteDe
 	} else {
 		s = newSession(agentID, conn)
 	}
-	for _, h := range routes {
-		s.hosts[h] = true
-		r.routes[h] = s
+	for _, rt := range routes {
+		s.hosts[rt.key] = true
+		r.routes[rt.key] = &routeEntry{
+			host: rt.host, path: rt.path, target: rt.target, remark: rt.remark, sess: s,
+		}
 	}
 	r.sessions[agentID] = s
 	return agentID, nil
@@ -226,9 +287,9 @@ func (r *Registry) Unregister(conn *WSConn) {
 		if s.Conn != conn {
 			continue
 		}
-		for h := range s.hosts {
-			if r.routes[h] == s {
-				delete(r.routes, h)
+		for k := range s.hosts {
+			if e := r.routes[k]; e != nil && e.sess == s {
+				delete(r.routes, k)
 			}
 		}
 		delete(r.sessions, id)
@@ -236,15 +297,52 @@ func (r *Registry) Unregister(conn *WSConn) {
 	}
 }
 
-// Lookup 先按 host:port 精确匹配，再回退到不含端口的主机名/IP。
-func (r *Registry) Lookup(host string) (*Session, bool) {
+// pathPrefixMatch 判断请求路径是否落在路由前缀下；空前缀匹配全部路径。
+func pathPrefixMatch(prefix, reqPath string) bool {
+	if reqPath == "" {
+		reqPath = "/"
+	}
+	if prefix == "" {
+		return true
+	}
+	return reqPath == prefix || strings.HasPrefix(reqPath, prefix+"/")
+}
+
+// Lookup 先按精确 host:port 匹配，再回退到不含端口的主机名；
+// 同一 host 下取最长路径前缀，便于用 IP+端口+path 区分多个内网服务。
+func (r *Registry) Lookup(host, reqPath string) (*RouteMatch, bool) {
+	full := NormalizeRouteKey(host)
+	bare := NormalizeHost(host)
+
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if s, ok := r.routes[NormalizeRouteKey(host)]; ok {
-		return s, true
+
+	var best *routeEntry
+	bestPriority := 2 // 0=精确 host:port，1=不带端口回退
+	for _, e := range r.routes {
+		priority := 2
+		switch {
+		case e.host == full:
+			priority = 0
+		case full != bare && e.host == bare:
+			priority = 1
+		default:
+			continue
+		}
+		if !pathPrefixMatch(e.path, reqPath) {
+			continue
+		}
+		if best == nil || priority < bestPriority || (priority == bestPriority && len(e.path) > len(best.path)) {
+			best, bestPriority = e, priority
+		}
 	}
-	s, ok := r.routes[NormalizeHost(host)]
-	return s, ok
+	if best == nil {
+		return nil, false
+	}
+	return &RouteMatch{
+		Session: best.sess, Host: best.host, Path: best.path,
+		Target: best.target, Remark: best.remark,
+	}, true
 }
 
 // GetSession 按 agentID 查找会话。
@@ -255,14 +353,20 @@ func (r *Registry) GetSession(id string) (*Session, bool) {
 	return s, ok
 }
 
-// Snapshot 返回当前域名 -> agentID（供健康检查/管理接口使用）。
-func (r *Registry) Snapshot() map[string]string {
+// Snapshot 返回公网卡片页需要的最小路由信息（不含内网上游地址）。
+func (r *Registry) Snapshot() []RouteInfo {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := make(map[string]string, len(r.routes))
-	for h, s := range r.routes {
-		out[h] = s.ID
+	out := make([]RouteInfo, 0, len(r.routes))
+	for _, e := range r.routes {
+		out = append(out, RouteInfo{Host: e.host, Path: e.path, Remark: e.remark, AgentID: e.sess.ID})
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Host != out[j].Host {
+			return out[i].Host < out[j].Host
+		}
+		return out[i].Path < out[j].Path
+	})
 	return out
 }
 

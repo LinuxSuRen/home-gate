@@ -4,10 +4,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"html/template"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 )
@@ -39,8 +41,111 @@ func (s *Server) Handler() http.Handler {
 		_, _ = io.WriteString(w, `{"status":"ok"}`+"\n")
 	})
 	mux.HandleFunc("GET /_gate/tunnel", s.handleTunnel)
+	// 公网首页是只读的代理路由卡片页，不再把 root 直接代理到门户。
+	mux.HandleFunc("GET /{$}", s.handleDashboard)
+	mux.HandleFunc("GET /_gate/dashboard", s.handleDashboard)
 	mux.HandleFunc("/", s.handleBrowser)
 	return mux
+}
+
+// dashboardTmpl 是 relay 自带的零依赖只读页面：只展示对外地址与备注，不暴露内网上游。
+var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代理路由</title>
+<style>
+:root { color-scheme: light dark; }
+body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:#f5f6f8; color:#1f2329; }
+@media (prefers-color-scheme: dark) { body { background:#16181d; color:#e8eaed; } }
+header { max-width:1080px; margin:0 auto; padding:40px 20px 12px; }
+h1 { font-size:26px; margin:0 0 6px; }
+p.sub { margin:0; opacity:.65; font-size:14px; }
+main { max-width:1080px; margin:0 auto; padding:12px 20px 48px; display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:16px; }
+a.card { display:block; padding:20px; border-radius:14px; background:#fff; color:inherit; text-decoration:none; box-shadow:0 2px 10px rgba(0,0,0,.06); border:1px solid transparent; transition:transform .15s, border-color .15s; }
+@media (prefers-color-scheme: dark) { a.card { background:#22252b; } }
+a.card:hover { transform:translateY(-2px); border-color:#409eff; }
+.card h2 { font-size:17px; margin:0 0 8px; }
+.card code { font-size:12px; opacity:.7; word-break:break-all; }
+.empty { opacity:.6; padding:24px; }
+</style>
+</head>
+<body>
+<header><h1>代理路由</h1><p class="sub">点击卡片访问已发布的内网服务</p></header>
+<main>
+{{if .Cards}}
+{{range .Cards}}
+<a class="card" href="{{.URL}}">
+  <h2>{{.Name}}</h2>
+  <code>{{.Display}}</code>
+</a>
+{{end}}
+{{else}}
+<p class="empty">当前没有已发布的代理路由。</p>
+{{end}}
+</main>
+</body>
+</html>`))
+
+type dashboardCard struct {
+	Name    string
+	URL     string
+	Display string
+}
+
+func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	cards := []dashboardCard{}
+	for _, route := range s.reg.Snapshot() {
+		if route.Path == "" {
+			continue // 根路径是 catch-all，不作为卡片展示，避免点回本页
+		}
+		name := route.Remark
+		if name == "" {
+			name = path.Base(route.Path)
+		}
+		if name == "" || name == "/" || name == "." {
+			name = route.Host
+		}
+		cards = append(cards, dashboardCard{
+			Name:    name,
+			URL:     scheme + "://" + route.Host + route.Path + "/",
+			Display: route.Host + route.Path,
+		})
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = dashboardTmpl.Execute(w, struct{ Cards []dashboardCard }{Cards: cards})
+}
+
+// isAdminPath 判断请求是否指向门户管理端。relay 上无论从哪个路径前缀进入，
+// 都不允许访问管理 UI 或管理 API；OIDC/登录等用户流程不受影响。
+func isAdminPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	clean := path.Clean("/" + strings.TrimPrefix(p, "/"))
+	return clean == "/api/admin" || strings.HasPrefix(clean, "/api/admin/") || strings.Contains(clean, "/api/admin/")
+}
+
+// stripRoutePrefix 把命中的路由前缀从请求 URI（含 query）中去掉。
+func stripRoutePrefix(uri, prefix string) string {
+	if prefix == "" {
+		return uri
+	}
+	if uri == prefix {
+		return "/"
+	}
+	if strings.HasPrefix(uri, prefix+"/") {
+		return uri[len(prefix):]
+	}
+	if strings.HasPrefix(uri, prefix+"?") {
+		return "/" + uri[len(prefix):]
+	}
+	return uri
 }
 
 // ListenAndServe 在多个地址上启动同一个网关（不同端口可映射到不同服务）；
@@ -135,9 +240,15 @@ func (s *Server) handleBrowser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid Host", http.StatusBadRequest)
 		return
 	}
-	sess, ok := s.reg.Lookup(host)
+	match, ok := s.reg.Lookup(host, r.URL.Path)
 	if !ok {
 		http.Error(w, "no active backend for host "+host, http.StatusBadGateway)
+		return
+	}
+	upstreamPath := stripRoutePrefix(r.URL.RequestURI(), match.Path)
+	// 管理端对公网一律不可见：检查原始路径与剥离前缀后的路径，防止 /gate/api/admin/... 绕过。
+	if isAdminPath(r.URL.Path) || isAdminPath(strings.SplitN(upstreamPath, "?", 2)[0]) {
+		http.Error(w, "admin interface is not available via public relay", http.StatusForbidden)
 		return
 	}
 	if r.ContentLength > s.maxBody {
@@ -157,15 +268,15 @@ func (s *Server) handleBrowser(w http.ResponseWriter, r *http.Request) {
 	id := randomID()
 	headers := forwardHeaders(r)
 	f := &Frame{
-		Type: FrameRequest, ID: id, Host: host,
-		Method: r.Method, Path: r.URL.RequestURI(),
+		Type: FrameRequest, ID: id, Host: host, RoutePath: match.Path,
+		Method: r.Method, Path: upstreamPath,
 		Headers: headers, Body: body,
 	}
 	ch := make(chan *Frame, 1)
-	sess.addPending(id, ch)
-	defer sess.removePending(id)
+	match.Session.addPending(id, ch)
+	defer match.Session.removePending(id)
 
-	if err := sess.WriteJSON(f); err != nil {
+	if err := match.Session.WriteJSON(f); err != nil {
 		http.Error(w, "tunnel write failed", http.StatusBadGateway)
 		return
 	}
@@ -185,7 +296,7 @@ func forwardHeaders(r *http.Request) http.Header {
 	h := http.Header{}
 	for k, vals := range r.Header {
 		lk := strings.ToLower(k)
-		if hopByHop[lk] || strings.HasPrefix(lk, "x-forwarded-") {
+		if hopByHop[lk] || strings.HasPrefix(lk, "x-forwarded-") || lk == "x-gate-public-relay" {
 			continue
 		}
 		for _, v := range vals {
@@ -203,6 +314,8 @@ func forwardHeaders(r *http.Request) http.Header {
 		h.Set("X-Forwarded-Proto", "http")
 	}
 	h.Set("X-Forwarded-Host", r.Host)
+	// 可信标识：让门户前端隐藏管理入口；浏览器无法伪造（上面已剔除同名入站头）。
+	h.Set("X-Gate-Public-Relay", "1")
 	return h
 }
 

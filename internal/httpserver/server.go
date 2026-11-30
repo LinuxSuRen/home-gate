@@ -17,16 +17,25 @@ import (
 const sessionCookie = "gate_session"
 
 type Server struct {
-	db        *store.DB
-	tm        *token.Manager
-	issuer    string // 外部可达的基础地址，如 https://gate.example.com
-	version   string // 构建期注入的版本号
-	githubAPI string // GitHub API 基地址（自更新用，测试可替换）
-	mux       *http.ServeMux
+	db            *store.DB
+	tm            *token.Manager
+	issuer        string            // 主 issuer（公网规范地址），如 http://115.190.122.223:7990
+	issuerAliases map[string]string // 请求 base URL -> 允许的别名 issuer，如 http://raspberrypi.local
+	version       string            // 构建期注入的版本号
+	githubAPI     string            // GitHub API 基地址（自更新用，测试可替换）
+	mux           *http.ServeMux
 }
 
-func New(db *store.DB, tm *token.Manager, issuer, version string) *Server {
-	s := &Server{db: db, tm: tm, issuer: issuer, version: version,
+// New 创建服务；aliases 是额外允许的 issuer 地址，按请求 Host 自动匹配。
+// 未列入别名（也不是主 issuer）的请求仍使用主 issuer，避免任意 Host 污染 iss。
+func New(db *store.DB, tm *token.Manager, issuer, version string, aliases ...string) *Server {
+	aliasMap := map[string]string{}
+	for _, a := range aliases {
+		if normalized := normalizeIssuerURL(a); normalized != "" {
+			aliasMap[normalized] = normalized
+		}
+	}
+	s := &Server{db: db, tm: tm, issuer: issuer, issuerAliases: aliasMap, version: version,
 		githubAPI: defaultGithubAPI, mux: http.NewServeMux()}
 	s.routes()
 	return s

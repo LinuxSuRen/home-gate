@@ -5,13 +5,14 @@
 ## 架构
 
 ```
-浏览器 ──HTTPS──▶ [relay 公网网关]  gate.example.com / media.example.com / ...
+浏览器 ──HTTPS──▶ [relay 公网网关]  115.190.122.223:7990
                       │  一条出站 WSS 隧道（由家里主动建立）
+                      │  /              → 只读路由卡片页（relay 自身）
+                      │  /oauth2/...     → target=self（OIDC 流程）
+                      │  /media/...      → http://192.168.1.10:8096（去掉 /media 前缀）
+                      │  /download/...   → http://192.168.1.11:5000
                       ▼
         [家里的 home-gate：portal + agent]
-          gate.example.com     → target=self（直接调用门户 handler）
-          media.example.com    → http://192.168.1.10:8096
-          download.example.com → http://192.168.1.11:5000
 ```
 
 - **portal**：现有 home-gate 全部能力（OIDC IdP、门户、DCR、用户/组）。
@@ -57,26 +58,33 @@
 
 | 字段 | 示例 | 说明 |
 |---|---|---|
-| 对外域名 | `media.example.com` 或 `115.190.122.223:7991` | 不含协议和通配符；写端口时只匹配该端口，不写端口则匹配该域名的所有端口 |
+| 对外域名 | `115.190.122.223:7990` | 不含协议和通配符；写端口时只匹配该端口，不写端口则匹配该域名的所有端口 |
+| 路径前缀 | `/media` | 可留空表示根路径（匹配该域名的全部路径）；多个服务共用同一 IP+端口时靠它区分 |
 | 内网上游 | `http://192.168.1.10:8096` | 可带路径前缀；`self` 表示门户自身 |
+| 备注 | `影音` | 公网只读卡片页的标题，不会暴露内网上游地址 |
 | 关联客户端 | `my-media` | 可选，关联 DCR 注册的 OIDC 客户端，便于管理 |
 | 状态 | 启用 | 停用的路由不会注册到 relay |
 
-必须有一条 `gate.example.com → self`（或 `IP:relay端口 → self`）的路由，否则外网无法访问门户。
+> 上游地址请用 IP 或可经 DNS 解析的域名，**不要用 `xxx.local` 这类 mDNS 名字**：home-gate 是静态编译（`CGO_ENABLED=0`），Go 内置 DNS 解析器不读 mDNS/NSS，会直接向 `/etc/resolv.conf` 里的 DNS 服务器查询并失败。跑在 Pi 本机上的服务直接写 `http://127.0.0.1:端口`。
 
-匹配优先级：**精确 `host:port` 优先**，找不到再回退到不带端口的 host。因此同一 IP 不同端口可以分别指向不同服务；只想让某服务兼容所有端口时，路由 host 不写端口即可。
+公网首页 `http://115.190.122.223:7990/` 是 relay 自带的**只读路由卡片页**，只展示带路径前缀的路由，不放行门户首页或管理后台。OIDC 流程需要保留一条 `115.190.122.223:7990`（路径留空）→ `self` 的根路由，`/.well-known/*`、`/oauth2/*`、`/api/auth/*` 等会继续走门户；公网管理 API `/api/admin/*` 一律返回 403，前端管理入口也会被隐藏。
+
+匹配优先级：先按**精确 `host:port`**，在同一 host 下取**最长路径前缀**；都没有再回退到不带端口的 host。例如 `/media/api/v1` 优先命中 `/media/api`，再命中 `/media`。命中后前缀会从请求路径中**去掉**（`/media/foo` → 上游 `/foo`）。
 
 ### 3. 启动门户 + agent（家里）
 
 ```bash
 ./home-gate -role=portal -addr :8080 -data ./data \
-  -issuer https://gate.example.com \
-  -relay-url wss://relay.example.com/_gate/tunnel \
+  -issuer http://115.190.122.223:7990 \
+  -issuer-aliases http://raspberrypi.local \
+  -relay-url ws://115.190.122.223:7990/_gate/tunnel \
   -register-token '<与 relay 一致>' \
   -agent-id home-gate
 ```
 
 `-issuer` **必须显式设置**为外网门户地址，否则 OIDC 发现文档、JWT `iss`、飞书回调等会使用内网地址，SSO 会失败。
+
+如果内网用户也需要用局域网地址完成 SSO（例如应用配置的是 `http://raspberrypi.local`），用 `-issuer-aliases` 登记这些地址（多个用逗号分隔）。服务会按请求的 `Host` 命中别名：本地请求返回本地 issuer 并签发对应 `iss`，公网请求仍返回主 issuer；未登记的 Host 一律回落到主 issuer，避免任意 Host 污染 `iss`。OIDC 客户端仍需在各自 issuer 下注册自己的 `redirect_uris`。
 
 路由变更由 agent 每 25 秒重发一次完整路由表同步到 relay，最多 25 秒生效；断线后指数退避重连（最长 30 秒）。
 
@@ -94,6 +102,7 @@ sudo ./home-gate install-service -name home-gate-relay \
 sudo ./home-gate install-service -name home-gate-portal \
   -workdir /opt/home-gate \
   -role=portal -data /var/lib/home-gate -issuer http://115.190.122.223:7990 \
+  -issuer-aliases http://raspberrypi.local \
   -relay-url ws://115.190.122.223:7990/_gate/tunnel -register-token 1234
 ```
 

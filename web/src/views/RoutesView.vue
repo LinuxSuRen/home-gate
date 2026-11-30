@@ -8,7 +8,7 @@ const clients = ref([])
 const loading = ref(true)
 const showDlg = ref(false)
 const editing = ref(null)
-const form = ref({ host: '', target: '', client_id: '', remark: '', active: true })
+const form = ref({ host: '', path: '', target: '', client_id: '', remark: '', active: true })
 
 async function loadAll() {
   loading.value = true
@@ -26,14 +26,14 @@ onMounted(loadAll)
 
 function openCreate() {
   editing.value = null
-  form.value = { host: '', target: '', client_id: '', remark: '', active: true }
+  form.value = { host: '', path: '', target: '', client_id: '', remark: '', active: true }
   showDlg.value = true
 }
 
 function openEdit(r) {
   editing.value = r
   form.value = {
-    host: r.host || '', target: r.target || '', client_id: r.client_id || '',
+    host: r.host || '', path: r.path || '', target: r.target || '', client_id: r.client_id || '',
     remark: r.remark || '', active: r.active !== false,
   }
   showDlg.value = true
@@ -60,7 +60,7 @@ async function save() {
 
 async function handleRemove(r) {
   try {
-    await ElMessageBox.confirm(`确定删除路由「${r.host}」？该域名将立即无法从外网访问。`, '删除路由', { type: 'warning' })
+    await ElMessageBox.confirm(`确定删除路由「${r.host}${r.path || ''}」？该地址将立即无法从外网访问。`, '删除路由', { type: 'warning' })
   } catch {
     return
   }
@@ -77,11 +77,15 @@ async function handleRemove(r) {
 <template>
   <div>
     <div style="display: flex; justify-content: space-between; margin-bottom: 12px">
-      <span class="dim">对外域名 → 家庭内网上游；target 填 self 表示门户自身</span>
+      <span class="dim">对外域名 + 路径前缀 → 家庭内网上游；target 填 self 表示门户自身。路径前缀会从请求中去掉。</span>
       <el-button type="primary" @click="openCreate">新建路由</el-button>
     </div>
     <el-table v-loading="loading" :data="routes">
-      <el-table-column prop="host" label="对外域名" min-width="180" show-overflow-tooltip />
+      <el-table-column label="对外地址" min-width="230" show-overflow-tooltip>
+        <template #default="{ row }">
+          <code>{{ row.host }}{{ row.path || '' }}</code>
+        </template>
+      </el-table-column>
       <el-table-column prop="target" label="内网上游" min-width="240" show-overflow-tooltip />
       <el-table-column prop="client_id" label="关联客户端" min-width="140" show-overflow-tooltip />
       <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
@@ -101,7 +105,10 @@ async function handleRemove(r) {
     <el-dialog v-model="showDlg" :title="editing ? `编辑路由 ${editing.host}` : '新建代理路由'" width="560px">
       <el-form label-width="100px">
         <el-form-item label="对外域名">
-          <el-input v-model="form.host" placeholder="media.example.com 或 115.190.122.223:7991（不含协议）" />
+          <el-input v-model="form.host" placeholder="115.190.122.223:7990（不含协议）" />
+        </el-form-item>
+        <el-form-item label="路径前缀">
+          <el-input v-model="form.path" placeholder="/media；留空表示根路径（匹配所有路径）" />
         </el-form-item>
         <el-form-item label="内网上游">
           <el-input v-model="form.target" placeholder="self 或 http://192.168.1.10:8096" />

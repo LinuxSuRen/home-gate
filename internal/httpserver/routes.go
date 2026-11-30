@@ -30,8 +30,18 @@ func validateRouteHost(raw string) (string, error) {
 	return host, nil
 }
 
+// validateRoutePath 校验并规整对外路径前缀；空或 "/" 表示根路径。
+func validateRoutePath(raw string) (string, error) {
+	p, err := relay.NormalizeRoutePath(raw)
+	if err != nil {
+		return "", errInvalidRoutePath
+	}
+	return p, nil
+}
+
 var (
-	errInvalidRouteHost   = &routeError{"域名不合法：请填写 IP/域名，可带数字端口且不含协议与通配符，如 media.example.com 或 115.190.122.223:7991"}
+	errInvalidRouteHost   = &routeError{"域名不合法：请填写 IP/域名，可带数字端口且不含协议与通配符，如 115.190.122.223:7990"}
+	errInvalidRoutePath   = &routeError{"路径不合法：请填写以 / 开头且不含 ?、#、通配符的路径前缀，如 /media；留空表示根路径"}
 	errInvalidRouteTarget = &routeError{"上游地址不合法：填写 self 或 http(s)://内网地址:端口"}
 )
 
@@ -50,6 +60,7 @@ func (s *Server) checkRouteClientID(clientID string) bool {
 func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request, admin *model.User) {
 	var req struct {
 		Host     string `json:"host"`
+		Path     string `json:"path"`
 		Target   string `json:"target"`
 		ClientID string `json:"client_id"`
 		Remark   string `json:"remark"`
@@ -64,6 +75,11 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request, 
 		apiError(w, http.StatusBadRequest, "invalid_host", err.Error())
 		return
 	}
+	routePath, err := validateRoutePath(req.Path)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		return
+	}
 	target, err := relay.NormalizeTarget(req.Target)
 	if err != nil || strings.TrimSpace(req.Target) == "" {
 		apiError(w, http.StatusBadRequest, "invalid_target", errInvalidRouteTarget.Error())
@@ -73,8 +89,8 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request, 
 		apiError(w, http.StatusBadRequest, "invalid_client", "关联的客户端不存在")
 		return
 	}
-	if _, err := s.db.FindProxyRoute(host); err == nil {
-		apiError(w, http.StatusBadRequest, "host_taken", "该域名已被注册")
+	if _, err := s.db.FindProxyRoute(host, routePath); err == nil {
+		apiError(w, http.StatusBadRequest, "host_taken", "该域名+路径组合已被注册")
 		return
 	}
 	active := true
@@ -82,14 +98,14 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request, 
 		active = *req.Active
 	}
 	route := &model.ProxyRoute{
-		Host: host, Target: target, ClientID: req.ClientID,
+		Host: host, Path: routePath, Target: target, ClientID: req.ClientID,
 		Remark: req.Remark, Active: active,
 	}
 	if err := s.db.Create(route).Error; err != nil {
 		apiError(w, http.StatusInternalServerError, "server_error", "创建代理路由失败")
 		return
 	}
-	s.db.Audit(admin.Username, "route_create", "host="+host+" target="+target, clientIP(r))
+	s.db.Audit(admin.Username, "route_create", "host="+host+" path="+routePath+" target="+target, clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"data": route})
 }
 
@@ -106,6 +122,7 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request, 
 	}
 	var req struct {
 		Host     *string `json:"host"`
+		Path     *string `json:"path"`
 		Target   *string `json:"target"`
 		ClientID *string `json:"client_id"`
 		Remark   *string `json:"remark"`
@@ -116,17 +133,30 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	updates := map[string]any{}
+	newHost, newPath := route.Host, route.Path
 	if req.Host != nil {
 		host, err := validateRouteHost(*req.Host)
 		if err != nil {
 			apiError(w, http.StatusBadRequest, "invalid_host", err.Error())
 			return
 		}
-		if other, err := s.db.FindProxyRoute(host); err == nil && other.ID != id {
-			apiError(w, http.StatusBadRequest, "host_taken", "该域名已被注册")
+		newHost = host
+		updates["host"] = host
+	}
+	if req.Path != nil {
+		routePath, err := validateRoutePath(*req.Path)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, "invalid_path", err.Error())
 			return
 		}
-		updates["host"] = host
+		newPath = routePath
+		updates["path"] = routePath
+	}
+	if req.Host != nil || req.Path != nil {
+		if other, err := s.db.FindProxyRoute(newHost, newPath); err == nil && other.ID != id {
+			apiError(w, http.StatusBadRequest, "host_taken", "该域名+路径组合已被注册")
+			return
+		}
 	}
 	if req.Target != nil {
 		if strings.TrimSpace(*req.Target) == "" {
@@ -159,7 +189,7 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	s.db.Audit(admin.Username, "route_update", "host="+route.Host, clientIP(r))
+	s.db.Audit(admin.Username, "route_update", "host="+route.Host+" path="+route.Path, clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"data": "ok"})
 }
 

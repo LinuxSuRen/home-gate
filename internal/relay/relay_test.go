@@ -70,7 +70,7 @@ func TestRegistryTokenAndHostRestriction(t *testing.T) {
 	if id, err := r.Register(nil, "home", "secret", []RouteDecl{{Host: "gate.example.com", Target: "self"}}); err != nil || id != "home" {
 		t.Fatalf("register: %q %v", id, err)
 	}
-	if _, ok := r.Lookup("gate.example.com:443"); !ok {
+	if _, ok := r.Lookup("gate.example.com:443", "/"); !ok {
 		t.Fatal("registered host should be routable with port stripped")
 	}
 }
@@ -88,6 +88,8 @@ func TestEndToEndTunnel(t *testing.T) {
 		{Host: "gate.example.com", Target: "self"},
 		{Host: "media.example.com", Target: upstream.URL},
 		{Host: "media.example.com:9443", Target: upstream.URL},
+		{Host: "media.example.com", Path: "/tv", Target: upstream.URL},
+		{Host: "media.example.com", Path: "/tv/api", Target: upstream.URL},
 	}
 
 	relaySrv := NewServer("secret", nil)
@@ -102,7 +104,7 @@ func TestEndToEndTunnel(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if _, ok := relaySrv.Registry().Lookup("media.example.com"); ok {
+		if _, ok := relaySrv.Registry().Lookup("media.example.com", "/"); ok {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -140,7 +142,98 @@ func TestEndToEndTunnel(t *testing.T) {
 	if code, body := get("gate.example.com:7990", "/fallback"); code != 200 || body != "portal:/fallback:gate.example.com:7990" {
 		t.Errorf("host-only fallback route: %d %q", code, body)
 	}
-	if code, _ := get("unknown.example.com", "/"); code != http.StatusBadGateway {
+	if code, body := get("media.example.com", "/tv/show?id=1"); code != 200 || !strings.Contains(body, "upstream:/show?id=1:media.example.com") {
+		t.Errorf("path route should strip prefix: %d %q", code, body)
+	}
+	if code, body := get("media.example.com", "/tv/api/v1?x=2"); code != 200 || !strings.Contains(body, "upstream:/v1?x=2:media.example.com") {
+		t.Errorf("longest path prefix should win: %d %q", code, body)
+	}
+	if code, _ := get("gate.example.com", "/api/admin/users"); code != http.StatusForbidden {
+		t.Errorf("admin API via relay should be blocked: got %d", code)
+	}
+	if code, _ := get("gate.example.com", "/gate/api/admin/users"); code != http.StatusForbidden {
+		t.Errorf("admin API behind path prefix should be blocked: got %d", code)
+	}
+	if code, _ := get("unknown.example.com", "/foo"); code != http.StatusBadGateway {
 		t.Errorf("unknown host: got %d", code)
+	}
+
+	// 公网首页是只读卡片页，不代理到门户。
+	resp, err := client.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	page, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || !strings.Contains(string(page), "代理路由") || strings.Contains(string(page), "127.0.0.1:") {
+		t.Errorf("dashboard should be read-only and hide upstreams: %d %q", resp.StatusCode, page)
+	}
+	if !strings.Contains(string(page), "/tv/api") {
+		t.Errorf("dashboard should list path routes: %q", page)
+	}
+}
+
+func TestNormalizeRoutePath(t *testing.T) {
+	cases := map[string]string{
+		"":        "",
+		"/":       "",
+		"/media":  "/media",
+		"/media/": "/media",
+		"/a/b/":   "/a/b",
+		"media":   "!error",
+		"/x?q=1":  "!error",
+		"/x#frag": "!error",
+		"/x/*":    "!error",
+	}
+	for in, want := range cases {
+		got, err := NormalizeRoutePath(in)
+		if want == "!error" {
+			if err == nil {
+				t.Errorf("NormalizeRoutePath(%q) should fail, got %q", in, got)
+			}
+			continue
+		}
+		if err != nil || got != want {
+			t.Errorf("NormalizeRoutePath(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestRewriteSubpath(t *testing.T) {
+	cases := []struct {
+		name, contentType, in, prefix, want string
+	}{
+		{
+			name: "html", contentType: "text/html; charset=utf-8", prefix: "/pi",
+			in:   `<script src="/assets/index.js"></script><link href='/logo.svg'>`,
+			want: `<script src="/pi/assets/index.js"></script><link href='/pi/logo.svg'>`,
+		},
+		{
+			name: "html already prefixed", contentType: "text/html", prefix: "/pi",
+			in:   `<script src="/pi/assets/index.js"></script>`,
+			want: `<script src="/pi/assets/index.js"></script>`,
+		},
+		{
+			name: "js", contentType: "application/javascript", prefix: "/pi",
+			in:   "fetch(`/api/login`);location.assign(`/oauth/logout`);imgsrc=`/logo.svg`;p=`/boot/firmware/config.txt`",
+			want: "fetch(`/pi/api/login`);location.assign(`/pi/oauth/logout`);imgsrc=`/pi/logo.svg`;p=`/boot/firmware/config.txt`",
+		},
+		{
+			name: "css", contentType: "text/css", prefix: "/pi",
+			in:   `body{background:url(/bg.svg)}`,
+			want: `body{background:url(/pi/bg.svg)}`,
+		},
+		{
+			name: "json untouched", contentType: "application/json", prefix: "/pi",
+			in:   `{"url":"/api/login"}`,
+			want: `{"url":"/api/login"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := string(rewriteSubpath([]byte(tc.in), tc.contentType, tc.prefix)); got != tc.want {
+				t.Errorf("rewriteSubpath() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
