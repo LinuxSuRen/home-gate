@@ -76,6 +76,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/links", s.requireAdmin(s.handleAdminCreateLink))
 	s.mux.HandleFunc("PUT /api/admin/links/{id}", s.requireAdmin(s.handleAdminUpdateLink))
 	s.mux.HandleFunc("DELETE /api/admin/links/{id}", s.requireAdmin(s.handleAdminDeleteLink))
+	s.mux.HandleFunc("GET /api/admin/routes", s.requireAdmin(s.handleAdminListRoutes))
+	s.mux.HandleFunc("POST /api/admin/routes", s.requireAdmin(s.handleAdminCreateRoute))
+	s.mux.HandleFunc("PUT /api/admin/routes/{id}", s.requireAdmin(s.handleAdminUpdateRoute))
+	s.mux.HandleFunc("DELETE /api/admin/routes/{id}", s.requireAdmin(s.handleAdminDeleteRoute))
 	s.mux.HandleFunc("GET /api/admin/clients", s.requireAdmin(s.handleAdminListClients))
 	s.mux.HandleFunc("POST /api/admin/clients", s.requireAdmin(s.handleAdminCreateClient))
 	s.mux.HandleFunc("PUT /api/admin/clients/{id}", s.requireAdmin(s.handleAdminUpdateClient))
@@ -185,7 +189,7 @@ func isJSONReq(r *http.Request) bool {
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/oauth2/") ||
-		strings.HasPrefix(r.URL.Path, "/.well-known/") {
+		strings.HasPrefix(r.URL.Path, "/.well-known/") || strings.HasPrefix(r.URL.Path, "/_gate/") {
 		http.NotFound(w, r)
 		return
 	}

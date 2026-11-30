@@ -99,6 +99,7 @@ curl -X POST https://gate.example.com/oauth2/register \
 
 - [设计方案](docs/design.md)
 - [应用接入指南](docs/onboarding.md)
+- [代理模式（单隧道 Hub，暴露门户及背后的应用）](docs/proxy-mode.md)
 
 ## Contributing
 

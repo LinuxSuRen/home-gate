@@ -36,7 +36,7 @@ func Open(path string) (*DB, error) {
 		&model.User{}, &model.Group{}, &model.Session{}, &model.Client{},
 		&model.InitialToken{}, &model.SigningKey{}, &model.AuthCode{},
 		&model.RefreshToken{}, &model.FeishuState{}, &model.AuditLog{}, &model.Setting{},
-		&model.AppLink{},
+		&model.AppLink{}, &model.ProxyRoute{},
 	); err != nil {
 		return nil, err
 	}
@@ -216,6 +216,34 @@ func (d *DB) ListClients() ([]model.Client, error) {
 	var cs []model.Client
 	err := d.Order("id").Find(&cs).Error
 	return cs, err
+}
+
+// ---- 代理路由 ----
+
+// ListProxyRoutes 返回全部路由（含停用项，供管理端展示）。
+func (d *DB) ListProxyRoutes() ([]model.ProxyRoute, error) {
+	var rs []model.ProxyRoute
+	err := d.Order("host").Find(&rs).Error
+	return rs, err
+}
+
+// ListActiveProxyRoutes 返回启用的路由（供隧道 agent 注册）。
+func (d *DB) ListActiveProxyRoutes() ([]model.ProxyRoute, error) {
+	var rs []model.ProxyRoute
+	err := d.Where("active = ?", true).Order("host").Find(&rs).Error
+	return rs, err
+}
+
+func (d *DB) FindProxyRoute(host string) (*model.ProxyRoute, error) {
+	var r model.ProxyRoute
+	err := d.Where("host = ?", host).First(&r).Error
+	return &r, err
+}
+
+func (d *DB) FindProxyRouteByID(id uint) (*model.ProxyRoute, error) {
+	var r model.ProxyRoute
+	err := d.First(&r, id).Error
+	return &r, err
 }
 
 // ---- DCR 初始令牌 ----

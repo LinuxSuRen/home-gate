@@ -1,0 +1,103 @@
+# 代理模式（形态 A：单隧道 Hub）
+
+让家庭内网的 home-gate 及其背后的应用，在没有公网 IP / 不做端口映射的情况下，从外网按域名访问。
+
+## 架构
+
+```
+浏览器 ──HTTPS──▶ [relay 公网网关]  gate.example.com / media.example.com / ...
+                      │  一条出站 WSS 隧道（由家里主动建立）
+                      ▼
+        [家里的 home-gate：portal + agent]
+          gate.example.com     → target=self（直接调用门户 handler）
+          media.example.com    → http://192.168.1.10:8096
+          download.example.com → http://192.168.1.11:5000
+```
+
+- **portal**：现有 home-gate 全部能力（OIDC IdP、门户、DCR、用户/组）。
+- **agent**：portal 进程内的出站隧道客户端，按 SQLite 中的路由表注册多个域名。
+- **relay**：只做 TLS 终止 + Host 路由 + 隧道转发，不访问用户数据，重启后 agent 自动重连。
+
+同一个二进制通过 `-role` 切换角色；不需要额外软件。
+
+## 前置条件
+
+1. 一个公网可达的落地点（最低配云服务器 / 已有机器均可；也可先用 Cloudflare Tunnel 过渡）。
+2. 一个可控域名和证书，建议 `*.example.com` 通配 DNS + 通配证书，这样新增应用无需改 DNS。
+3. 家里应用与 home-gate 在同一内网，home-gate 能直连其上游地址。
+
+## 配置步骤
+
+### 1. 启动 relay（公网）
+
+```bash
+./home-gate -role=relay -addr :443 \
+  -register-token '<32字节以上随机字符串>' \
+  -allowed-hosts gate.example.com,media.example.com,download.example.com \
+  -cert /etc/letsencrypt/live/example.com/fullchain.pem \
+  -key  /etc/letsencrypt/live/example.com/privkey.pem
+```
+
+- `-allowed-hosts` 是域名白名单；留空则不限制（仍要求注册令牌）。
+- 不提供 `-cert/-key` 时监听明文 HTTP，可置于 Caddy/nginx 之后。
+- `GET /healthz` 返回 `{"status":"ok"}`。
+
+### 2. 在门户配置路由
+
+管理后台 →「代理路由」→ 新建路由：
+
+| 字段 | 示例 | 说明 |
+|---|---|---|
+| 对外域名 | `media.example.com` | 不含协议、端口、通配符 |
+| 内网上游 | `http://192.168.1.10:8096` | 可带路径前缀；`self` 表示门户自身 |
+| 关联客户端 | `my-media` | 可选，关联 DCR 注册的 OIDC 客户端，便于管理 |
+| 状态 | 启用 | 停用的路由不会注册到 relay |
+
+必须有一条 `gate.example.com → self` 的路由，否则外网无法访问门户。
+
+### 3. 启动门户 + agent（家里）
+
+```bash
+./home-gate -role=portal -addr :8080 -data ./data \
+  -issuer https://gate.example.com \
+  -relay-url wss://relay.example.com/_gate/tunnel \
+  -register-token '<与 relay 一致>' \
+  -agent-id home-gate
+```
+
+`-issuer` **必须显式设置**为外网门户地址，否则 OIDC 发现文档、JWT `iss`、飞书回调等会使用内网地址，SSO 会失败。
+
+路由变更由 agent 每 25 秒重发一次完整路由表同步到 relay，最多 25 秒生效；断线后指数退避重连（最长 30 秒）。
+
+## 应用接入
+
+应用照常通过 DCR 接入 home-gate（见 [onboarding.md](onboarding.md)），注意：
+
+- `redirect_uris` 必须注册外网域名，例如 `https://media.example.com/oauth/callback`；
+- `portal_url` 建议填外网地址，门户卡片跳转才正确；
+- 网关会原样透传 `Host / Origin / Referer` 与 query，不破坏 PKCE 与 `state`；
+- 应用的 `gate_session` cookie 只属于 `gate.example.com`，不会泄漏给其他域名，但授权端点在 gate 域能读到，SSO 静默放行照常工作。
+
+## 安全说明
+
+- 注册令牌在 relay 侧静态配置，隧道握手时校验；agent 不在日志中打印令牌。
+- relay 只转发已注册域名，未知 Host 返回 502，不会被当成开放代理。
+- relay 清洗浏览器传入的 `X-Forwarded-*`，自行注入可信的 `X-Forwarded-For/Proto/Host`。
+- 上游地址由家庭侧管理，relay 不主动发起对外连接。
+- v1 采用完整缓冲的请求/响应，单帧上限 64 MiB、请求体上限 32 MiB、单次请求超时 60 秒；大文件与 WebSocket 流式为后续增强项。
+
+## 排障
+
+| 现象 | 排查 |
+|---|---|
+| 502 `no active backend for host` | 该域名未在管理台配置、未启用，或 agent 未连上 relay |
+| 502 `tunnel disconnected` | 家里服务/网络中断，看 agent 日志重连 |
+| OIDC 回调地址错误 | 检查 `-issuer` 是否等于外网门户地址；检查 DCR 的 `redirect_uris` 是否为外网域名 |
+| 登录后跳回内网地址 | 同上，并确认 relay 透传了原始 `Host` |
+| 路由改了不生效 | 等待 25 秒心跳同步，或重启 agent |
+
+## 已知限制
+
+- 仅支持 HTTP/HTTPS 请求；WebSocket 与流式响应（如大文件分片、SSE）尚未支持。
+- 所有流量都经过 relay，高清串流等大流量场景建议后续做 IPv6/P2P 旁路。
+- relay 终止 TLS，能看到明文 HTTP；如需端到端加密，后续可加 mTLS / SNI 透传。

@@ -27,10 +27,16 @@ func (s *Server) sessionTTL() time.Duration {
 	return time.Duration(h) * time.Hour
 }
 
+// secureCookie 在对外地址为 HTTPS（典型为代理模式）时给会话 cookie 加 Secure。
+func (s *Server) secureCookie() bool {
+	return strings.HasPrefix(strings.ToLower(s.issuer), "https://")
+}
+
 func (s *Server) setSessionCookie(w http.ResponseWriter, sid string, ttl time.Duration) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: sid, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(ttl.Seconds()),
+		Secure: s.secureCookie(),
 	})
 }
 
@@ -38,6 +44,7 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1,
+		Secure: s.secureCookie(),
 	})
 }
 
@@ -255,9 +262,9 @@ func (s *Server) feishuExchangeLogin(r *http.Request, appID, appSecret, code str
 	var info struct {
 		Code int `json:"code"`
 		Data struct {
-			UnionID     string `json:"union_id"`
-			Name        string `json:"name"`
-			Email       string `json:"email"`
+			UnionID         string `json:"union_id"`
+			Name            string `json:"name"`
+			Email           string `json:"email"`
 			EnterpriseEmail string `json:"enterprise_email"`
 		} `json:"data"`
 	}
