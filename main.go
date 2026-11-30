@@ -14,12 +14,22 @@ import (
 
 	"github.com/linuxsuren/home-gate/internal/httpserver"
 	"github.com/linuxsuren/home-gate/internal/relay"
+	"github.com/linuxsuren/home-gate/internal/service"
 	"github.com/linuxsuren/home-gate/internal/store"
 	"github.com/linuxsuren/home-gate/internal/token"
 	"github.com/linuxsuren/home-gate/internal/version"
 )
 
 func main() {
+	// 子命令必须在 flag.Parse 之前分流，否则 install-service 的启动参数会被误解析。
+	if len(os.Args) > 1 && (os.Args[1] == "install-service" || os.Args[1] == "install") {
+		if err := service.InstallFromArgs(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "安装服务失败:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	addr := flag.String("addr", ":8080", "监听地址")
 	dataDir := flag.String("data", "./data", "数据目录（SQLite）")
 	issuer := flag.String("issuer", "", "外部可达基础地址（如 https://gate.example.com），默认按请求 Host 推断")

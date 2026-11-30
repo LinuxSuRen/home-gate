@@ -80,6 +80,41 @@
 
 路由变更由 agent 每 25 秒重发一次完整路由表同步到 relay，最多 25 秒生效；断线后指数退避重连（最长 30 秒）。
 
+## 安装为 Linux 服务
+
+同一个二进制提供 `install-service` 子命令，自动复制二进制、生成 systemd unit、执行 `daemon-reload` / `enable` / `start`（需 root）：
+
+```bash
+# 公网 relay
+sudo ./home-gate install-service -name home-gate-relay \
+  -workdir /opt/home-gate \
+  -role=relay -addr :7990 -extra-addrs :7991,:7992 -register-token 1234
+
+# 家里 portal + agent
+sudo ./home-gate install-service -name home-gate-portal \
+  -workdir /opt/home-gate \
+  -role=portal -data /var/lib/home-gate -issuer http://115.190.122.223:7990 \
+  -relay-url ws://115.190.122.223:7990/_gate/tunnel -register-token 1234
+```
+
+安装选项放在子命令后、`home-gate` 自己的参数前；不认识的选项（如 `-role`、`-addr`）会原样写入 `ExecStart`。常用选项：
+
+- `-name`：服务名，默认 `home-gate`
+- `-user`：运行用户，默认当前用户
+- `-workdir`：工作目录，默认当前目录；使用相对 `-data` 时务必显式设置
+- `-bin-dir` / `-unit-dir`：二进制与 unit 目录，默认 `/usr/local/bin`、`/etc/systemd/system`
+- `-no-start`：只启用，不立即启动
+- `-no-copy`：不复制二进制，直接引用当前可执行文件
+- `-force`：覆盖已存在的 unit 文件
+- `-dry-run`：只打印 unit 与 systemctl 命令，不写文件
+
+查看状态与日志：
+
+```bash
+systemctl status home-gate-relay.service
+journalctl -u home-gate-relay.service -f
+```
+
 ## 应用接入
 
 应用照常通过 DCR 接入 home-gate（见 [onboarding.md](onboarding.md)），注意：
