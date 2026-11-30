@@ -151,7 +151,7 @@ func (a *Agent) runOnce(ctx context.Context) error {
 func (a *Agent) setRoutes(decls []RouteDecl) {
 	out := map[string]string{}
 	for _, d := range decls {
-		host := NormalizeHost(d.Host)
+		host := NormalizeRouteKey(d.Host)
 		target, err := NormalizeTarget(d.Target)
 		if host == "" || err != nil {
 			a.log.Printf("relay agent: 跳过非法路由 %q -> %q: %v", d.Host, d.Target, err)
@@ -166,14 +166,17 @@ func (a *Agent) setRoutes(decls []RouteDecl) {
 
 func (a *Agent) lookup(host string) (string, bool) {
 	a.mu.RLock()
-	target, ok := a.routes[NormalizeHost(host)]
+	target, ok := a.routes[NormalizeRouteKey(host)]
+	if !ok {
+		target, ok = a.routes[NormalizeHost(host)]
+	}
 	a.mu.RUnlock()
 	return target, ok
 }
 
 func (a *Agent) serve(conn *WSConn, f *Frame) {
 	resp := &Frame{Type: FrameResponse, ID: f.ID, Status: http.StatusOK}
-	host := NormalizeHost(f.Host)
+	host := NormalizeRouteKey(f.Host)
 	target, ok := a.lookup(host)
 	switch {
 	case !ok:

@@ -28,6 +28,7 @@ func main() {
 	registerToken := flag.String("register-token", "", "隧道注册令牌（relay 与 agent 必须一致）")
 	agentID := flag.String("agent-id", "home-gate", "隧道 agent 标识")
 	allowedHosts := flag.String("allowed-hosts", "", "relay 允许注册的域名（逗号分隔）；留空表示不限制")
+	extraAddrs := flag.String("extra-addrs", "", "relay 额外监听地址（逗号分隔），如 :7991,:7992")
 	certFile := flag.String("cert", "", "relay TLS 证书 PEM（与 -key 同时提供时启用 HTTPS）")
 	keyFile := flag.String("key", "", "relay TLS 私钥 PEM")
 	showVersion := flag.Bool("version", false, "打印版本并退出")
@@ -48,13 +49,15 @@ func main() {
 		if (*certFile == "") != (*keyFile == "") {
 			log.Fatal("-cert 与 -key 必须同时提供")
 		}
-		rs := relay.NewServer(*registerToken, strings.Split(*allowedHosts, ","))
-		shown := *addr
-		if shown == "" || shown[0] == ':' {
-			shown = "0.0.0.0" + shown
+		addrs := splitNonEmpty(*addr)
+		for _, a := range splitNonEmpty(*extraAddrs) {
+			if a != *addr {
+				addrs = append(addrs, a)
+			}
 		}
-		log.Printf("home-gate %s relay 启动: http://%s（允许域名: %s）", version.Version, shown, *allowedHosts)
-		log.Fatal(rs.ListenAndServe(*addr, *certFile, *keyFile))
+		rs := relay.NewServer(*registerToken, splitNonEmpty(*allowedHosts))
+		log.Printf("home-gate %s relay 启动: %v（允许域名: %s）", version.Version, addrs, *allowedHosts)
+		log.Fatal(rs.ListenAndServe(addrs, *certFile, *keyFile))
 	}
 	if *role != "portal" {
 		log.Fatalf("未知运行角色: %s（仅支持 portal / relay）", *role)
@@ -108,6 +111,17 @@ func main() {
 	}
 	log.Printf("home-gate %s 启动: http://%s", version.Version, addrShown)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
+}
+
+// splitNonEmpty 按逗号切分并忽略空项，避免空 flag 产生一个空元素。
+func splitNonEmpty(s string) []string {
+	out := []string{}
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // routeProvider 从 SQLite 读取启用的代理路由，供隧道 agent 注册与心跳同步。

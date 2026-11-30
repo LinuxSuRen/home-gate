@@ -23,7 +23,7 @@ func (s *Server) handleAdminListRoutes(w http.ResponseWriter, r *http.Request, a
 }
 
 func validateRouteHost(raw string) (string, error) {
-	host := relay.NormalizeHost(raw)
+	host := relay.NormalizeRouteKey(raw)
 	if host == "" || strings.Contains(host, "*") {
 		return "", errInvalidRouteHost
 	}
@@ -31,7 +31,7 @@ func validateRouteHost(raw string) (string, error) {
 }
 
 var (
-	errInvalidRouteHost   = &routeError{"域名不合法：请填写不含协议、端口、通配符的域名，如 media.example.com"}
+	errInvalidRouteHost   = &routeError{"域名不合法：请填写 IP/域名，可带数字端口且不含协议与通配符，如 media.example.com 或 115.190.122.223:7991"}
 	errInvalidRouteTarget = &routeError{"上游地址不合法：填写 self 或 http(s)://内网地址:端口"}
 )
 

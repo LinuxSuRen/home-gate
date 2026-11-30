@@ -1,6 +1,6 @@
 # 代理模式（形态 A：单隧道 Hub）
 
-让家庭内网的 home-gate 及其背后的应用，在没有公网 IP / 不做端口映射的情况下，从外网按域名访问。
+让家庭内网的 home-gate 及其背后的应用，在没有公网 IP / 不做端口映射的情况下，从外网按 `Host`（域名或 IP，可带端口）访问。
 
 ## 架构
 
@@ -38,9 +38,18 @@
   -key  /etc/letsencrypt/live/example.com/privkey.pem
 ```
 
-- `-allowed-hosts` 是域名白名单；留空则不限制（仍要求注册令牌）。
+- `-allowed-hosts` 是 host 白名单，可写域名或 `IP:端口`；留空则不限制（仍要求注册令牌）。
+- `-extra-addrs :7991,:7992` 可让 relay 额外监听多个端口，共用同一 handler，用端口区分不同服务。
 - 不提供 `-cert/-key` 时监听明文 HTTP，可置于 Caddy/nginx 之后。
 - `GET /healthz` 返回 `{"status":"ok"}`。
+
+无域名、只有一个公网 IP 时的最小示例：
+
+```bash
+./home-gate -role=relay -addr :7990 -extra-addrs :7991,:7992 \
+  -register-token '<随机密钥>' \
+  -allowed-hosts 115.190.122.223:7990,115.190.122.223:7991,115.190.122.223:7992
+```
 
 ### 2. 在门户配置路由
 
@@ -48,12 +57,14 @@
 
 | 字段 | 示例 | 说明 |
 |---|---|---|
-| 对外域名 | `media.example.com` | 不含协议、端口、通配符 |
+| 对外域名 | `media.example.com` 或 `115.190.122.223:7991` | 不含协议和通配符；写端口时只匹配该端口，不写端口则匹配该域名的所有端口 |
 | 内网上游 | `http://192.168.1.10:8096` | 可带路径前缀；`self` 表示门户自身 |
 | 关联客户端 | `my-media` | 可选，关联 DCR 注册的 OIDC 客户端，便于管理 |
 | 状态 | 启用 | 停用的路由不会注册到 relay |
 
-必须有一条 `gate.example.com → self` 的路由，否则外网无法访问门户。
+必须有一条 `gate.example.com → self`（或 `IP:relay端口 → self`）的路由，否则外网无法访问门户。
+
+匹配优先级：**精确 `host:port` 优先**，找不到再回退到不带端口的 host。因此同一 IP 不同端口可以分别指向不同服务；只想让某服务兼容所有端口时，路由 host 不写端口即可。
 
 ### 3. 启动门户 + agent（家里）
 

@@ -9,29 +9,43 @@ import (
 	"sync"
 )
 
-// NormalizeHost 把请求 Host（可能带端口）规整为用于路由的域名。非法输入返回空串。
-func NormalizeHost(host string) string {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" || strings.ContainsAny(host, "/@ \t\r\n") {
+// NormalizeRouteKey 把 host[:port] 规整为路由键：显式带端口时保留端口，否则只保留主机名。
+// 这样同一个 IP 可以用不同端口区分不同服务，不同 IP 也可用同一端口。
+func NormalizeRouteKey(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" || strings.ContainsAny(raw, "/@ \t\r\n") {
 		return ""
 	}
-	if strings.Contains(host, ":") {
-		h, port, err := net.SplitHostPort(host)
-		if err != nil || port == "" {
-			return "" // 形如 [::1] 的无端口 IPv6 不支持作为路由域名
+	port := ""
+	if strings.Contains(raw, ":") {
+		h, p, err := net.SplitHostPort(raw)
+		if err != nil || p == "" {
+			return "" // 形如 [::1] 的无端口 IPv6 不支持作为路由键
 		}
-		for _, c := range port {
+		for _, c := range p {
 			if c < '0' || c > '9' {
 				return ""
 			}
 		}
-		host = h
+		raw, port = h, p
 	}
-	host = strings.TrimSuffix(host, ".")
-	if host == "" || strings.ContainsAny(host, "/@ \t\r\n") {
+	raw = strings.TrimSuffix(raw, ".")
+	if raw == "" || strings.ContainsAny(raw, "/@ \t\r\n") {
 		return ""
 	}
-	return host
+	if port != "" {
+		return raw + ":" + port
+	}
+	return raw
+}
+
+// NormalizeHost 忽略端口，只保留主机名/IP；用于"未显式注册端口"的回退匹配。
+func NormalizeHost(host string) string {
+	key := NormalizeRouteKey(host)
+	if i := strings.LastIndex(key, ":"); i >= 0 {
+		return key[:i]
+	}
+	return key
 }
 
 // NormalizeTarget 校验并规整上游地址；"self" 表示门户自身。
@@ -130,8 +144,9 @@ type Registry struct {
 func NewRegistry(token string, allowedHosts []string) *Registry {
 	allowed := map[string]bool{}
 	for _, h := range allowedHosts {
-		if n := NormalizeHost(h); n != "" {
-			allowed[n] = true
+		if k := NormalizeRouteKey(h); k != "" {
+			allowed[k] = true
+			allowed[NormalizeHost(k)] = true // 允许白名单写纯主机名，匹配带端口的请求
 		}
 	}
 	return &Registry{
@@ -150,14 +165,14 @@ func (r *Registry) Register(conn *WSConn, agentID, token string, decls []RouteDe
 	routes := make([]string, 0, len(decls))
 	seen := map[string]bool{}
 	for _, d := range decls {
-		host := NormalizeHost(d.Host)
+		host := NormalizeRouteKey(d.Host)
 		if host == "" {
 			return "", fmt.Errorf("invalid host: %q", d.Host)
 		}
 		if _, err := NormalizeTarget(d.Target); err != nil {
 			return "", fmt.Errorf("host %s: %w", host, err)
 		}
-		if len(r.allowed) > 0 && !r.allowed[host] {
+		if len(r.allowed) > 0 && !r.allowed[host] && !r.allowed[NormalizeHost(host)] {
 			return "", fmt.Errorf("host %s is not allowed", host)
 		}
 		if !seen[host] {
@@ -175,6 +190,12 @@ func (r *Registry) Register(conn *WSConn, agentID, token string, decls []RouteDe
 		agentID = fmt.Sprintf("agent-%d", r.seq)
 	}
 	s, exists := r.sessions[agentID]
+	// 先校验冲突再改动现有路由，避免注册失败时把旧路由清掉。
+	for _, h := range routes {
+		if owner, ok := r.routes[h]; ok && (!exists || owner != s) {
+			return "", fmt.Errorf("host %s is already owned by agent %s", h, owner.ID)
+		}
+	}
 	if exists {
 		for h := range s.hosts {
 			if r.routes[h] == s {
@@ -188,11 +209,6 @@ func (r *Registry) Register(conn *WSConn, agentID, token string, decls []RouteDe
 		s.hosts = map[string]bool{}
 	} else {
 		s = newSession(agentID, conn)
-	}
-	for _, h := range routes {
-		if owner, ok := r.routes[h]; ok && owner != s {
-			return "", fmt.Errorf("host %s is already owned by agent %s", h, owner.ID)
-		}
 	}
 	for _, h := range routes {
 		s.hosts[h] = true
@@ -220,11 +236,14 @@ func (r *Registry) Unregister(conn *WSConn) {
 	}
 }
 
-// Lookup 按域名查找隧道会话。
+// Lookup 先按 host:port 精确匹配，再回退到不含端口的主机名/IP。
 func (r *Registry) Lookup(host string) (*Session, bool) {
 	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if s, ok := r.routes[NormalizeRouteKey(host)]; ok {
+		return s, true
+	}
 	s, ok := r.routes[NormalizeHost(host)]
-	r.mu.RUnlock()
 	return s, ok
 }
 

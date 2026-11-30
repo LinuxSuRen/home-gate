@@ -101,7 +101,7 @@ async function handleRemove(r) {
     <el-dialog v-model="showDlg" :title="editing ? `编辑路由 ${editing.host}` : '新建代理路由'" width="560px">
       <el-form label-width="100px">
         <el-form-item label="对外域名">
-          <el-input v-model="form.host" placeholder="media.example.com（不含协议和端口）" />
+          <el-input v-model="form.host" placeholder="media.example.com 或 115.190.122.223:7991（不含协议）" />
         </el-form-item>
         <el-form-item label="内网上游">
           <el-input v-model="form.target" placeholder="self 或 http://192.168.1.10:8096" />

@@ -43,17 +43,28 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-// ListenAndServe 启动公网监听；同时提供 cert/key 时启用 TLS。
-func (s *Server) ListenAndServe(addr, certFile, keyFile string) error {
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           s.Handler(),
-		ReadHeaderTimeout: 15 * time.Second,
+// ListenAndServe 在多个地址上启动同一个网关（不同端口可映射到不同服务）；
+// 同时提供 cert/key 时所有监听地址共用该证书。
+func (s *Server) ListenAndServe(addrs []string, certFile, keyFile string) error {
+	handler := s.Handler()
+	errCh := make(chan error, len(addrs))
+	for _, addr := range addrs {
+		srv := &http.Server{
+			Addr:              addr,
+			Handler:           handler,
+			ReadHeaderTimeout: 15 * time.Second,
+		}
+		go func(addr string) {
+			var err error
+			if certFile != "" && keyFile != "" {
+				err = srv.ListenAndServeTLS(certFile, keyFile)
+			} else {
+				err = srv.ListenAndServe()
+			}
+			errCh <- fmt.Errorf("listen %s: %w", addr, err)
+		}(addr)
 	}
-	if certFile != "" && keyFile != "" {
-		return srv.ListenAndServeTLS(certFile, keyFile)
-	}
-	return srv.ListenAndServe()
+	return <-errCh
 }
 
 func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +130,7 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBrowser(w http.ResponseWriter, r *http.Request) {
-	host := NormalizeHost(r.Host)
+	host := NormalizeRouteKey(r.Host)
 	if host == "" {
 		http.Error(w, "invalid Host", http.StatusBadRequest)
 		return

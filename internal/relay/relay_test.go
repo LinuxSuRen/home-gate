@@ -29,6 +29,21 @@ func TestNormalizeHost(t *testing.T) {
 	}
 }
 
+func TestNormalizeRouteKey(t *testing.T) {
+	cases := map[string]string{
+		"115.190.122.223:7991": "115.190.122.223:7991",
+		"GATE.Example.COM":     "gate.example.com",
+		"gate.example.com:80":  "gate.example.com:80",
+		"https://bad.example":  "",
+		"host:abc":             "",
+	}
+	for in, want := range cases {
+		if got := NormalizeRouteKey(in); got != want {
+			t.Errorf("NormalizeRouteKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestNormalizeTarget(t *testing.T) {
 	if got, err := NormalizeTarget(""); err != nil || got != "self" {
 		t.Fatalf("empty target: %q %v", got, err)
@@ -72,6 +87,7 @@ func TestEndToEndTunnel(t *testing.T) {
 	provider := staticProvider{
 		{Host: "gate.example.com", Target: "self"},
 		{Host: "media.example.com", Target: upstream.URL},
+		{Host: "media.example.com:9443", Target: upstream.URL},
 	}
 
 	relaySrv := NewServer("secret", nil)
@@ -117,6 +133,12 @@ func TestEndToEndTunnel(t *testing.T) {
 	}
 	if code, body := get("media.example.com", "/video?id=7"); code != 200 || !strings.Contains(body, "upstream:/video?id=7:media.example.com") {
 		t.Errorf("upstream route: %d %q", code, body)
+	}
+	if code, body := get("media.example.com:9443", "/port?id=9"); code != 200 || !strings.Contains(body, "upstream:/port?id=9:media.example.com:9443") {
+		t.Errorf("port-specific route: %d %q", code, body)
+	}
+	if code, body := get("gate.example.com:7990", "/fallback"); code != 200 || body != "portal:/fallback:gate.example.com:7990" {
+		t.Errorf("host-only fallback route: %d %q", code, body)
 	}
 	if code, _ := get("unknown.example.com", "/"); code != http.StatusBadGateway {
 		t.Errorf("unknown host: got %d", code)
