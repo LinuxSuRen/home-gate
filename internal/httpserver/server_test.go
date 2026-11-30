@@ -146,9 +146,9 @@ func TestFullFlow(t *testing.T) {
 	nonce := "n-123"
 	authURL := "/oauth2/authorize?" + url.Values{
 		"response_type": {"code"}, "client_id": {clientID},
-		"redirect_uri":  {"https://notify.test/oauth/callback"},
-		"scope": {"openid profile email offline_access"},
-		"state": {state}, "nonce": {nonce},
+		"redirect_uri": {"https://notify.test/oauth/callback"},
+		"scope":        {"openid profile email offline_access"},
+		"state":        {state}, "nonce": {nonce},
 	}.Encode()
 	req := httptest.NewRequest("GET", authURL, nil)
 	for k, v := range adminHdr {
@@ -168,8 +168,8 @@ func TestFullFlow(t *testing.T) {
 	// 6. 未注册回调地址被拒
 	bad := "/oauth2/authorize?" + url.Values{
 		"response_type": {"code"}, "client_id": {clientID},
-		"redirect_uri":  {"https://evil.test/oauth/callback"},
-		"scope": {"openid"}, "state": {state},
+		"redirect_uri": {"https://evil.test/oauth/callback"},
+		"scope":        {"openid"}, "state": {state},
 	}.Encode()
 	req = httptest.NewRequest("GET", bad, nil)
 	for k, v := range adminHdr {
@@ -589,5 +589,56 @@ func TestUserCRUD(t *testing.T) {
 	w, _ = doJSON(t, h, "DELETE", "/api/admin/users/"+uid, "", adminHdr)
 	if w.Code != http.StatusOK {
 		t.Fatalf("delete user: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestIssuerAliases(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/gate.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	tm, err := token.NewManager(db.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const publicIssuer = "http://115.190.122.223:7990"
+	s := New(db, tm, publicIssuer, testVersion,
+		"http://raspberrypi.local/", "not-a-url", "ftp://bad.example")
+
+	h := s.Handler()
+	discover := func(host string) string {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/.well-known/openid-configuration", nil)
+		req.Host = host
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("discovery %s: %d %s", host, w.Code, w.Body.String())
+		}
+		var out struct {
+			Issuer string `json:"issuer"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Issuer
+	}
+
+	if got := discover("raspberrypi.local"); got != "http://raspberrypi.local" {
+		t.Errorf("local alias: got %q", got)
+	}
+	if got := discover("RASPBERRYPI.LOCAL:80"); got != "http://raspberrypi.local" {
+		t.Errorf("local alias with default port/case: got %q", got)
+	}
+	if got := discover("115.190.122.223:7990"); got != publicIssuer {
+		t.Errorf("public host: got %q", got)
+	}
+	if got := discover("unknown.example.com"); got != publicIssuer {
+		t.Errorf("unknown host should fall back to main issuer, got %q", got)
 	}
 }

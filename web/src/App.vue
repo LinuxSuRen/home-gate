@@ -17,6 +17,8 @@ const showChangePwd = ref(false)
 const pwdForm = ref({ old_password: '', new_password: '', confirm: '' })
 
 const isAdmin = computed(() => !!(me.value && me.value.groups || []).includes('admin'))
+// 经公网 relay 访问时隐藏管理入口；API 也在 relay 侧被直接封禁。
+const canAdmin = computed(() => isAdmin.value && !me.value?.public_relay)
 
 onMounted(async () => {
   const params = new URLSearchParams(location.search)
@@ -103,7 +105,7 @@ async function handleChangePwd() {
           <img class="app-header__logo" src="/logo.svg" alt="Home Gate logo" />
           <span class="app-header__title">Home Gate</span>
           <el-button
-            v-if="isAdmin"
+            v-if="canAdmin"
             :text="true"
             :type="adminTab ? 'primary' : ''"
             @click="adminTab = !adminTab"
@@ -143,7 +145,7 @@ async function handleChangePwd() {
         </div>
       </el-header>
       <el-main>
-        <AdminView v-if="adminTab && isAdmin" />
+        <AdminView v-if="adminTab && canAdmin" />
         <PortalView v-else :me="me" />
       </el-main>
     </el-container>

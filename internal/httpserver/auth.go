@@ -27,17 +27,25 @@ func (s *Server) sessionTTL() time.Duration {
 	return time.Duration(h) * time.Hour
 }
 
-func (s *Server) setSessionCookie(w http.ResponseWriter, sid string, ttl time.Duration) {
+// secureCookie 在当前访问地址为 HTTPS（典型为代理模式）时给会话 cookie 加 Secure。
+// 按实际命中的 issuer 判断，避免主 issuer 为 https、本地别名为 http 时本地无法登录。
+func (s *Server) secureCookie(r *http.Request) bool {
+	return strings.HasPrefix(strings.ToLower(s.baseURL(r)), "https://")
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, sid string, ttl time.Duration) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: sid, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(ttl.Seconds()),
+		Secure: s.secureCookie(r),
 	})
 }
 
-func (s *Server) clearSessionCookie(w http.ResponseWriter) {
+func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1,
+		Secure: s.secureCookie(r),
 	})
 }
 
@@ -74,8 +82,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.db.Audit(u.Username, "login", "本地账号登录", clientIP(r))
-	s.setSessionCookie(w, sess.ID, ttl)
-	writeJSON(w, http.StatusOK, map[string]any{"data": userBrief(u)})
+	s.setSessionCookie(w, r, sess.ID, ttl)
+	writeJSON(w, http.StatusOK, map[string]any{"data": briefForRequest(r, u)})
+}
+
+// briefForRequest 在 relay 转发来的请求上标记 public_relay，供前端隐藏管理入口。
+func briefForRequest(r *http.Request, u *model.User) map[string]any {
+	data := userBrief(u)
+	if r.Header.Get("X-Gate-Public-Relay") == "1" {
+		data["public_relay"] = true
+	}
+	return data
 }
 
 func userBrief(u *model.User) map[string]any {
@@ -97,7 +114,7 @@ func (s *Server) handleLogoutAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		s.db.DeleteSession(c.Value)
 	}
-	s.clearSessionCookie(w)
+	s.clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"data": "ok"})
 }
 
@@ -107,7 +124,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusUnauthorized, "unauthorized", "未登录")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": userBrief(u)})
+	writeJSON(w, http.StatusOK, map[string]any{"data": briefForRequest(r, u)})
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -218,7 +235,7 @@ func (s *Server) handleFeishuCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.db.Audit(u.Username, "login", "飞书登录", clientIP(r))
-	s.setSessionCookie(w, sess.ID, ttl)
+	s.setSessionCookie(w, r, sess.ID, ttl)
 	http.Redirect(w, r, st.ReturnTo, http.StatusFound)
 }
 
@@ -255,9 +272,9 @@ func (s *Server) feishuExchangeLogin(r *http.Request, appID, appSecret, code str
 	var info struct {
 		Code int `json:"code"`
 		Data struct {
-			UnionID     string `json:"union_id"`
-			Name        string `json:"name"`
-			Email       string `json:"email"`
+			UnionID         string `json:"union_id"`
+			Name            string `json:"name"`
+			Email           string `json:"email"`
 			EnterpriseEmail string `json:"enterprise_email"`
 		} `json:"data"`
 	}

@@ -6,17 +6,17 @@ import (
 
 // User 门户用户：本地账号（password_hash 非空）或飞书联邦账号（feishu_union_id 非空）
 type User struct {
-	ID                uint      `gorm:"primarykey" json:"id"`
-	Username          string    `gorm:"uniqueIndex;size:64" json:"username"`
-	PasswordHash      string    `json:"-"` // 空 = 仅联邦登录
-	Name              string    `gorm:"size:128" json:"name"`
-	Email             string    `gorm:"size:128" json:"email"`
-	FeishuUnionID     string    `gorm:"index;size:64" json:"-"` // 空 = 非联邦；唯一性由联邦登录查重保证
-	MustChangePasswd  bool      `json:"must_change_password"`
-	Active            bool      `json:"active"`
-	Groups            []Group   `gorm:"many2many:user_groups;" json:"groups"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	ID               uint      `gorm:"primarykey" json:"id"`
+	Username         string    `gorm:"uniqueIndex;size:64" json:"username"`
+	PasswordHash     string    `json:"-"` // 空 = 仅联邦登录
+	Name             string    `gorm:"size:128" json:"name"`
+	Email            string    `gorm:"size:128" json:"email"`
+	FeishuUnionID    string    `gorm:"index;size:64" json:"-"` // 空 = 非联邦；唯一性由联邦登录查重保证
+	MustChangePasswd bool      `json:"must_change_password"`
+	Active           bool      `json:"active"`
+	Groups           []Group   `gorm:"many2many:user_groups;" json:"groups"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 func (u *User) GroupNames() []string {
@@ -67,7 +67,7 @@ type Client struct {
 	Description             string    `gorm:"size:256" json:"description"`               // 应用描述（门户卡片展示）
 	LogoURL                 string    `gorm:"size:512" json:"logo_url"`                  // 应用 logo 地址（门户卡片展示）
 	GroupsMap               string    `gorm:"type:text" json:"-"`                        // JSON: gate 组名 -> 子系统角色
-	RegTokenHash            string    `json:"-"` // RFC 7592 registration access token
+	RegTokenHash            string    `json:"-"`                                         // RFC 7592 registration access token
 	Active                  bool      `json:"active"`
 	IssuedAt                time.Time `json:"issued_at"`
 	CreatedAt               time.Time `json:"created_at"`
@@ -87,28 +87,42 @@ type AppLink struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// ProxyRoute 代理路由：对外域名 -> 家庭内网上游（形态 A：单隧道 Hub 模式）。
+// 与 OAuth Client 通过 ClientID 弱关联：并非所有被暴露的服务都接入了 SSO。
+type ProxyRoute struct {
+	ID        uint      `gorm:"primarykey" json:"id"`
+	Host      string    `gorm:"uniqueIndex:idx_proxy_routes_host_path;size:255" json:"host"`                     // 对外域名，如 115.190.122.223:7990
+	Path      string    `gorm:"uniqueIndex:idx_proxy_routes_host_path;size:255;not null;default:''" json:"path"` // 对外路径前缀，如 /media；空表示根路径
+	Target    string    `gorm:"size:512" json:"target"`                                                          // self 或 http://192.168.1.10:8096
+	ClientID  string    `gorm:"size:64" json:"client_id"`                                                        // 可选：关联的 OIDC 客户端
+	Remark    string    `gorm:"size:256" json:"remark"`
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 // InitialToken DCR 初始访问令牌（管理员签发/吊销）
 type InitialToken struct {
-	ID        uint       `gorm:"primarykey" json:"id"`
-	TokenHash string     `gorm:"size:128" json:"-"`
-	Remark    string     `gorm:"size:256" json:"remark"`
-	ExpiresAt time.Time  `json:"expires_at"`
-	Revoked   bool       `json:"revoked"`
-	CreatedAt time.Time  `json:"created_at"`
+	ID        uint      `gorm:"primarykey" json:"id"`
+	TokenHash string    `gorm:"size:128" json:"-"`
+	Remark    string    `gorm:"size:256" json:"remark"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Revoked   bool      `json:"revoked"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // SigningKey Ed25519 签名密钥（kid 区分，多 key 共存实现轮换）
 type SigningKey struct {
-	KID        string    `gorm:"primarykey;size:16"`
-	PrivateB64 string    `gorm:"type:text"`
+	KID        string `gorm:"primarykey;size:16"`
+	PrivateB64 string `gorm:"type:text"`
 	CreatedAt  time.Time
 	Active     bool
 }
 
 // AuthCode 一次性授权码（5 分钟有效）
 type AuthCode struct {
-	Code                string    `gorm:"primarykey;size:64"`
-	ClientID            string    `gorm:"size:64"`
+	Code                string `gorm:"primarykey;size:64"`
+	ClientID            string `gorm:"size:64"`
 	UserID              uint
 	RedirectURI         string
 	Scope               string
@@ -121,9 +135,9 @@ type AuthCode struct {
 
 // RefreshToken opaque 刷新令牌（使用即轮换）
 type RefreshToken struct {
-	Token     string    `gorm:"primarykey;size:64"`
-	Hash      string    `gorm:"uniqueIndex;size:128"`
-	ClientID  string    `gorm:"size:64"`
+	Token     string `gorm:"primarykey;size:64"`
+	Hash      string `gorm:"uniqueIndex;size:128"`
+	ClientID  string `gorm:"size:64"`
 	UserID    uint
 	Scope     string
 	ExpiresAt time.Time
@@ -133,19 +147,19 @@ type RefreshToken struct {
 
 // FeishuState 飞书上游登录 state（防 CSRF，10 分钟有效）
 type FeishuState struct {
-	State     string    `gorm:"primarykey;size:64"`
+	State     string `gorm:"primarykey;size:64"`
 	ReturnTo  string
 	ExpiresAt time.Time
 }
 
 // AuditLog 审计日志
 type AuditLog struct {
-	ID        uint      `gorm:"primarykey" json:"id"`
-	Time      time.Time `json:"time"`
-	Actor     string    `gorm:"index;size:64" json:"actor"`
-	Action    string    `gorm:"index;size:32" json:"action"`
-	Detail    string    `gorm:"size:512" json:"detail"`
-	IP        string    `gorm:"size:64" json:"ip"`
+	ID     uint      `gorm:"primarykey" json:"id"`
+	Time   time.Time `json:"time"`
+	Actor  string    `gorm:"index;size:64" json:"actor"`
+	Action string    `gorm:"index;size:32" json:"action"`
+	Detail string    `gorm:"size:512" json:"detail"`
+	IP     string    `gorm:"size:64" json:"ip"`
 }
 
 // Setting 键值配置（飞书上游凭据等）

@@ -17,16 +17,25 @@ import (
 const sessionCookie = "gate_session"
 
 type Server struct {
-	db        *store.DB
-	tm        *token.Manager
-	issuer    string // 外部可达的基础地址，如 https://gate.example.com
-	version   string // 构建期注入的版本号
-	githubAPI string // GitHub API 基地址（自更新用，测试可替换）
-	mux       *http.ServeMux
+	db            *store.DB
+	tm            *token.Manager
+	issuer        string            // 主 issuer（公网规范地址），如 http://115.190.122.223:7990
+	issuerAliases map[string]string // 请求 base URL -> 允许的别名 issuer，如 http://raspberrypi.local
+	version       string            // 构建期注入的版本号
+	githubAPI     string            // GitHub API 基地址（自更新用，测试可替换）
+	mux           *http.ServeMux
 }
 
-func New(db *store.DB, tm *token.Manager, issuer, version string) *Server {
-	s := &Server{db: db, tm: tm, issuer: issuer, version: version,
+// New 创建服务；aliases 是额外允许的 issuer 地址，按请求 Host 自动匹配。
+// 未列入别名（也不是主 issuer）的请求仍使用主 issuer，避免任意 Host 污染 iss。
+func New(db *store.DB, tm *token.Manager, issuer, version string, aliases ...string) *Server {
+	aliasMap := map[string]string{}
+	for _, a := range aliases {
+		if normalized := normalizeIssuerURL(a); normalized != "" {
+			aliasMap[normalized] = normalized
+		}
+	}
+	s := &Server{db: db, tm: tm, issuer: issuer, issuerAliases: aliasMap, version: version,
 		githubAPI: defaultGithubAPI, mux: http.NewServeMux()}
 	s.routes()
 	return s
@@ -76,6 +85,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/links", s.requireAdmin(s.handleAdminCreateLink))
 	s.mux.HandleFunc("PUT /api/admin/links/{id}", s.requireAdmin(s.handleAdminUpdateLink))
 	s.mux.HandleFunc("DELETE /api/admin/links/{id}", s.requireAdmin(s.handleAdminDeleteLink))
+	s.mux.HandleFunc("GET /api/admin/routes", s.requireAdmin(s.handleAdminListRoutes))
+	s.mux.HandleFunc("POST /api/admin/routes", s.requireAdmin(s.handleAdminCreateRoute))
+	s.mux.HandleFunc("PUT /api/admin/routes/{id}", s.requireAdmin(s.handleAdminUpdateRoute))
+	s.mux.HandleFunc("DELETE /api/admin/routes/{id}", s.requireAdmin(s.handleAdminDeleteRoute))
 	s.mux.HandleFunc("GET /api/admin/clients", s.requireAdmin(s.handleAdminListClients))
 	s.mux.HandleFunc("POST /api/admin/clients", s.requireAdmin(s.handleAdminCreateClient))
 	s.mux.HandleFunc("PUT /api/admin/clients/{id}", s.requireAdmin(s.handleAdminUpdateClient))
@@ -185,7 +198,7 @@ func isJSONReq(r *http.Request) bool {
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/oauth2/") ||
-		strings.HasPrefix(r.URL.Path, "/.well-known/") {
+		strings.HasPrefix(r.URL.Path, "/.well-known/") || strings.HasPrefix(r.URL.Path, "/_gate/") {
 		http.NotFound(w, r)
 		return
 	}

@@ -94,6 +94,14 @@ export const updateLink = (id, patch) =>
   request(`/api/admin/links/${id}`, { method: 'PUT', body: JSON.stringify(patch) })
 export const deleteLink = (id) => request(`/api/admin/links/${id}`, { method: 'DELETE' })
 
+// ---- 管理端：代理路由（单隧道 Hub 模式）----
+export const getRoutes = () => request('/api/admin/routes')
+export const createRoute = (route) =>
+  request('/api/admin/routes', { method: 'POST', body: JSON.stringify(route) })
+export const updateRoute = (id, patch) =>
+  request(`/api/admin/routes/${id}`, { method: 'PUT', body: JSON.stringify(patch) })
+export const deleteRoute = (id) => request(`/api/admin/routes/${id}`, { method: 'DELETE' })
+
 // ---- 管理端：客户端 ----
 export const getClients = () => request('/api/admin/clients')
 export const createClient = (meta) =>
