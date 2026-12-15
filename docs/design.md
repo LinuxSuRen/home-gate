@@ -50,6 +50,7 @@
 
 - **User**：id, username, password_hash(空=仅联邦), name, email, feishu_union_id(唯一), github_id(GitHub 数字 ID), must_change_password, active
 - **Group**：id, name(唯一)；**UserGroup** 关联。内置组：admin / operate / view（与应用角色对齐）
+- **AppLink**：id, name, description, logo_url, url, sort, active, **public**（公开链接：未登录访客可见）
 - **Session**：id(随机 token, cookie `gate_session`), user_id, expires_at, created_ip；滑动续期
 - **Client**：client_id, client_secret_hash, name, redirect_uris(JSON), scopes, token_endpoint_auth_method(confidential/public), portal_url, groups_map(JSON: gate组→子系统角色), active, reg_token(用于 RFC 7592 管理凭据)
 - **InitialToken**：token_hash, remark, expires_at, revoked
@@ -72,7 +73,8 @@
 - `GET /api/auth/github/enabled`：公开探测 GitHub 登录是否启用及当前模式（device / oauth）
 - `GET /api/auth/github/start`、`GET /api/auth/github/callback`：OAuth 授权码模式（需公网回调）
 - `POST /api/auth/github/device/start`、`POST /api/auth/github/device/poll`：设备码模式（CLI / 局域网，无需公网回调）
-- `GET /api/apps`：已接入系统卡片（来自 Client.portal_url）
+- `GET /api/apps`：已接入系统卡片（来自 Client.portal_url），需登录
+- `GET /api/public/links`：匿名可访问的公开链接卡片（`active=true` 且 `public=true`），无需会话
 - 管理端（admin 组）：`/api/admin/users`、`/api/admin/groups`、`/api/admin/clients`（吊销/重置 secret）、`/api/admin/initial-tokens`、`/api/admin/audit`、`/api/admin/settings`（飞书 / GitHub 上游凭据、出站 HTTP 代理）
 
 ## 7. 应用接入改造

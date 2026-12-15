@@ -83,6 +83,9 @@ export const pollGithubDevice = (id) =>
 
 // ---- 应用入口 ----
 export const getApps = () => request('/api/apps')
+// 匿名访客可见的公开链接（无需登录）
+export const getPublicLinks = () =>
+  request('/api/public/links').then((d) => (d && d.links) || [])
 
 // ---- 管理端：用户 ----
 export const getUsers = () => request('/api/admin/users')
