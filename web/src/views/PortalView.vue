@@ -3,7 +3,6 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { getApps, getPublicLinks } from '../api'
 
 const props = defineProps({ me: { type: Object, default: null } })
-const emit = defineEmits(['login'])
 const cards = ref([])
 const loading = ref(true)
 const anonymous = computed(() => !props.me)
@@ -71,9 +70,7 @@ function onLogoError(e) {
       :description="anonymous
         ? '暂无公开链接，登录后可查看完整应用中心'
         : '暂无已接入系统，可在管理后台通过 DCR 注册客户端并配置入口地址'"
-    >
-      <el-button v-if="anonymous" type="primary" @click="emit('login')">登录</el-button>
-    </el-empty>
+    />
     <div v-else class="apps-grid">
       <a v-for="card in cards" :key="card.key" :href="card.url" class="app-card" target="_blank">
         <div class="app-card__logo">

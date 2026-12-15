@@ -166,7 +166,7 @@ async function handleChangePwd() {
     </el-header>
     <el-main>
       <AdminView v-if="adminTab && canAdmin" />
-      <PortalView v-else :me="me" @login="goLogin" />
+      <PortalView v-else :me="me" />
     </el-main>
   </el-container>
 
