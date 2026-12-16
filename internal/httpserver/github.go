@@ -297,7 +297,7 @@ func (s *Server) githubPostForm(base, path string, form url.Values, v any) error
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "home-gate")
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := s.newOutboundClient(20 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}
@@ -317,7 +317,7 @@ func (s *Server) githubGetJSON(token, path string, v any) error {
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "home-gate")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := s.newOutboundClient(20 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}

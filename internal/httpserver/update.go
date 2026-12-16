@@ -50,10 +50,10 @@ func (r *releaseInfo) assetURL(goos, goarch string) string {
 	return ""
 }
 
-// fetchLatestRelease 查询 GitHub 最新 Release。
-func fetchLatestRelease(apiBase string) (*releaseInfo, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequest(http.MethodGet, apiBase+"/repos/"+updateRepo+"/releases/latest", nil)
+// fetchLatestRelease 查询 GitHub 最新 Release（走管理端配置的 HTTP 代理）。
+func (s *Server) fetchLatestRelease() (*releaseInfo, error) {
+	client := s.newOutboundClient(15 * time.Second)
+	req, err := http.NewRequest(http.MethodGet, s.githubAPI+"/repos/"+updateRepo+"/releases/latest", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +206,7 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 
 // handleAdminUpdateCheck 管理员：对比 GitHub 最新 Release。
 func (s *Server) handleAdminUpdateCheck(w http.ResponseWriter, r *http.Request, admin *model.User) {
-	info, err := fetchLatestRelease(s.githubAPI)
+	info, err := s.fetchLatestRelease()
 	if err != nil {
 		apiError(w, http.StatusBadGateway, "update_check_failed", err.Error())
 		return
@@ -238,7 +238,7 @@ func (s *Server) handleAdminUpgrade(w http.ResponseWriter, r *http.Request, admi
 			"当前版本（"+s.version+"）无法解析，源码/开发构建不支持自更新，请以 Release 二进制部署")
 		return
 	}
-	info, err := fetchLatestRelease(s.githubAPI)
+	info, err := s.fetchLatestRelease()
 	if err != nil {
 		apiError(w, http.StatusBadGateway, "update_check_failed", err.Error())
 		return
@@ -257,7 +257,7 @@ func (s *Server) handleAdminUpgrade(w http.ResponseWriter, r *http.Request, admi
 		apiError(w, http.StatusBadRequest, "bad_source", err.Error())
 		return
 	}
-	if err := downloadAndSwap(dlURL, exe); err != nil {
+	if err := s.downloadAndSwap(dlURL, exe); err != nil {
 		apiError(w, http.StatusInternalServerError, "upgrade_failed", err.Error())
 		return
 	}
@@ -389,8 +389,16 @@ func RollbackUpgrade(exe string) error {
 }
 
 // downloadAndSwap 下载新版二进制（强制 SHA256 校验）并原子替换 exePath；原文件保留为 .old 备份。
+// 管理端进程使用 s.downloadAndSwap 以复用 HTTP 代理；包级函数保留给本地测试。
 func downloadAndSwap(dlURL, exePath string) error {
-	client := &http.Client{Timeout: 5 * time.Minute}
+	return downloadAndSwapWithClient(&http.Client{Timeout: 5 * time.Minute}, dlURL, exePath)
+}
+
+func (s *Server) downloadAndSwap(dlURL, exePath string) error {
+	return downloadAndSwapWithClient(s.newOutboundClient(5*time.Minute), dlURL, exePath)
+}
+
+func downloadAndSwapWithClient(client *http.Client, dlURL, exePath string) error {
 	// 先取校验值：Release 未提供 .sha256 时拒绝更新（不下载主体）
 	wantSum, err := fetchChecksum(client, dlURL)
 	if err != nil {

@@ -127,7 +127,8 @@ func (d *DB) GetSetting(key string) string {
 }
 
 func (d *DB) SetSetting(key, value string) error {
-	return d.Where("key = ?", key).Assign(model.Setting{Value: value}).
+	// 用 map 更新，确保空字符串也能真正写入（struct 更新会跳过零值）。
+	return d.Where("key = ?", key).Assign(map[string]any{"value": value}).
 		FirstOrCreate(&model.Setting{Key: key}).Error
 }
 

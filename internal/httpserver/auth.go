@@ -243,7 +243,7 @@ func (s *Server) handleFeishuCallback(w http.ResponseWriter, r *http.Request) {
 // feishuExchangeLogin 用 code 换 user_access_token 并取用户信息，
 // 按 union_id 命中或首次登录自动开户（默认 view 组）。
 func (s *Server) feishuExchangeLogin(r *http.Request, appID, appSecret, code string) (*model.User, error) {
-	tokResp, err := http.PostForm("https://open.feishu.cn/open-apis/authen/v2/oauth/token", url.Values{
+	tokResp, err := s.newOutboundClient(15*time.Second).PostForm("https://open.feishu.cn/open-apis/authen/v2/oauth/token", url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {appID},
 		"client_secret": {appSecret},
@@ -261,7 +261,7 @@ func (s *Server) feishuExchangeLogin(r *http.Request, appID, appSecret, code str
 		return nil, fmt.Errorf("token exchange failed")
 	}
 
-	infoResp, err := (&http.Client{Timeout: 10 * time.Second}).Do(&http.Request{
+	infoResp, err := s.newOutboundClient(15 * time.Second).Do(&http.Request{
 		Method: http.MethodGet,
 		URL:    &url.URL{Scheme: "https", Host: "open.feishu.cn", Path: "/open-apis/authen/v1/user_info"},
 		Header: http.Header{"Authorization": {"Bearer " + tok.AccessToken}},

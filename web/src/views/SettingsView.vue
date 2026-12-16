@@ -11,6 +11,11 @@ const githubClientSecret = ref('')
 const githubMode = ref('device')
 const githubCallback = ref('')
 const githubSaving = ref(false)
+const httpProxyURL = ref('')
+const httpProxyUsername = ref('')
+const httpProxyPassword = ref('')
+const httpProxyPasswordSet = ref(false)
+const httpProxySaving = ref(false)
 const oidcEndpoints = ref({})
 const saving = ref(false)
 const sessionTTL = ref(24)
@@ -28,6 +33,9 @@ onMounted(async () => {
     githubClientID.value = s.github_client_id || ''
     githubMode.value = s.github_mode || 'device'
     githubCallback.value = s.github_callback || ''
+    httpProxyURL.value = s.http_proxy_url || ''
+    httpProxyUsername.value = s.http_proxy_username || ''
+    httpProxyPasswordSet.value = !!s.http_proxy_password_set
     sessionTTL.value = s.session_ttl_hours || 24
     oidcEndpoints.value = { ...(s.oidc_endpoints || {}), scope: s.oidc_scope || 'openid profile email' }
   } catch (e) {
@@ -128,6 +136,28 @@ async function copyCallback() {
 
 async function copyGithubCallback() {
   await copyText(githubCallback.value)
+}
+
+async function saveHTTPProxy() {
+  httpProxySaving.value = true
+  try {
+    await saveSettings({
+      http_proxy_url: httpProxyURL.value.trim(),
+      http_proxy_username: httpProxyUsername.value.trim(),
+      http_proxy_password: httpProxyPassword.value,
+    })
+    if (!httpProxyURL.value.trim()) {
+      httpProxyPasswordSet.value = false
+    } else if (httpProxyPassword.value) {
+      httpProxyPasswordSet.value = true
+    }
+    httpProxyPassword.value = ''
+    ElMessage.success(httpProxyURL.value.trim() ? '已保存' : '已停用 HTTP 代理')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    httpProxySaving.value = false
+  }
 }
 
 async function saveGithub() {
@@ -232,6 +262,32 @@ async function save() {
       设备码模式必须在应用设置中勾选 <b>Enable Device Flow</b>，且无需公网回调地址；
       OAuth 回调模式需把上方回调地址加入应用。
     </p>
+
+    <h3>HTTP 代理</h3>
+    <p class="dim">
+      用于 home-gate 服务端的出站 HTTP 请求（GitHub / 飞书上游登录、版本检查等）。
+      浏览器访问门户不经过此代理；代理地址留空并保存即停用。未配置时沿用系统
+      <code>HTTP_PROXY</code> / <code>HTTPS_PROXY</code> 环境变量。
+    </p>
+    <el-form label-width="110px" style="max-width: 720px">
+      <el-form-item label="代理地址">
+        <el-input v-model="httpProxyURL" placeholder="http://192.168.1.10:7890" />
+      </el-form-item>
+      <el-form-item label="用户名">
+        <el-input v-model="httpProxyUsername" placeholder="可选" />
+      </el-form-item>
+      <el-form-item label="密码">
+        <el-input
+          v-model="httpProxyPassword"
+          type="password"
+          show-password
+          :placeholder="httpProxyPasswordSet ? '已保存，留空表示不修改' : '可选'"
+        />
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="httpProxySaving" @click="saveHTTPProxy">保存</el-button>
+      </el-form-item>
+    </el-form>
 
     <h3>会话设置</h3>
     <p class="dim">登录会话的有效时长（小时），期间访问会自动续期；默认 24 小时（当天有效），对修改后新登录的会话生效。</p>

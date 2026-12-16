@@ -73,7 +73,7 @@
 - `GET /api/auth/github/start`、`GET /api/auth/github/callback`：OAuth 授权码模式（需公网回调）
 - `POST /api/auth/github/device/start`、`POST /api/auth/github/device/poll`：设备码模式（CLI / 局域网，无需公网回调）
 - `GET /api/apps`：已接入系统卡片（来自 Client.portal_url）
-- 管理端（admin 组）：`/api/admin/users`、`/api/admin/groups`、`/api/admin/clients`（吊销/重置 secret）、`/api/admin/initial-tokens`、`/api/admin/audit`、`/api/admin/settings`（飞书 / GitHub 上游凭据）
+- 管理端（admin 组）：`/api/admin/users`、`/api/admin/groups`、`/api/admin/clients`（吊销/重置 secret）、`/api/admin/initial-tokens`、`/api/admin/audit`、`/api/admin/settings`（飞书 / GitHub 上游凭据、出站 HTTP 代理）
 
 ## 7. 应用接入改造
 

@@ -69,6 +69,15 @@ docker run -d -p 8080:8080 -v ./data:/data ghcr.io/linuxsuren/home-gate:latest
 
 首次 GitHub 登录会按 GitHub 数字 ID 自动开户并加入 `view` 组，管理员可在用户管理中调整组；账号禁用后无法再次登录。
 
+### HTTP 代理
+
+管理后台「设置 → HTTP 代理」可配置 home-gate **服务端出站请求**使用的 HTTP/HTTPS 代理，适用于 GitHub / 飞书上游登录、版本检查等场景：
+
+- 支持代理地址 + 可选用户名/密码；代理地址留空并保存即停用；
+- 未配置时沿用系统 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量；
+- 只影响服务端出站请求，浏览器访问门户不经过该代理；
+- 代理密码不会通过设置接口回传。
+
 ## 接入一个系统（应用视角）
 
 1. 管理员在「管理后台 → 注册令牌」签发一个 initial access token。

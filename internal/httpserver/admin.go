@@ -467,6 +467,11 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request, 
 	base := s.baseURL(r)
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
 		"feishu_app_id": appID, "feishu_enabled": appID != "",
+		// 服务端出站 HTTP 代理（GitHub / 飞书登录、版本检查等）
+		"http_proxy_url":          s.db.GetSetting("http_proxy_url"),
+		"http_proxy_username":     s.db.GetSetting("http_proxy_user"),
+		"http_proxy_enabled":      s.db.GetSetting("http_proxy_url") != "",
+		"http_proxy_password_set": s.db.GetSetting("http_proxy_pass") != "",
 		// GitHub 上游登录（device = 设备码/CLI 模式，oauth = 授权码回调模式）
 		"github_client_id": gh.ClientID, "github_mode": gh.Mode,
 		"github_enabled":  gh.enabled(),
@@ -491,6 +496,9 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request, adm
 	var req struct {
 		FeishuAppID        string  `json:"feishu_app_id"`
 		FeishuAppSecret    string  `json:"feishu_app_secret"`
+		HTTPProxyURL       *string `json:"http_proxy_url"`
+		HTTPProxyUsername  *string `json:"http_proxy_username"`
+		HTTPProxyPassword  *string `json:"http_proxy_password"`
 		GithubClientID     *string `json:"github_client_id"`
 		GithubClientSecret *string `json:"github_client_secret"`
 		GithubMode         *string `json:"github_mode"`
@@ -525,6 +533,49 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request, adm
 			return
 		}
 		detail += "飞书上游配置 "
+	}
+	if req.HTTPProxyURL != nil {
+		normalized, err := normalizeProxyURL(*req.HTTPProxyURL)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if normalized == "" {
+			for _, key := range []string{"http_proxy_url", "http_proxy_user", "http_proxy_pass"} {
+				if err := s.db.SetSetting(key, ""); err != nil {
+					apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+					return
+				}
+			}
+			detail += "HTTP 代理停用 "
+		} else {
+			if err := s.db.SetSetting("http_proxy_url", normalized); err != nil {
+				apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+				return
+			}
+			if req.HTTPProxyUsername != nil {
+				user := strings.TrimSpace(*req.HTTPProxyUsername)
+				if err := s.db.SetSetting("http_proxy_user", user); err != nil {
+					apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+					return
+				}
+				if user == "" {
+					if err := s.db.SetSetting("http_proxy_pass", ""); err != nil {
+						apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+						return
+					}
+				}
+			}
+			if req.HTTPProxyPassword != nil && *req.HTTPProxyPassword != "" {
+				if s.db.GetSetting("http_proxy_user") != "" {
+					if err := s.db.SetSetting("http_proxy_pass", *req.HTTPProxyPassword); err != nil {
+						apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+						return
+					}
+				}
+			}
+			detail += "HTTP 代理 "
+		}
 	}
 	if req.GithubMode != nil {
 		mode := strings.TrimSpace(*req.GithubMode)
