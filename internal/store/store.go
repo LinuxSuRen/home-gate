@@ -40,7 +40,8 @@ func Open(path string) (*DB, error) {
 	if err := gdb.AutoMigrate(
 		&model.User{}, &model.Group{}, &model.Session{}, &model.Client{},
 		&model.InitialToken{}, &model.SigningKey{}, &model.AuthCode{},
-		&model.RefreshToken{}, &model.FeishuState{}, &model.AuditLog{}, &model.Setting{},
+		&model.RefreshToken{}, &model.FeishuState{}, &model.GithubState{},
+		&model.GithubDeviceFlow{}, &model.AuditLog{}, &model.Setting{},
 		&model.AppLink{}, &model.ProxyRoute{},
 	); err != nil {
 		return nil, err
@@ -157,6 +158,12 @@ func (d *DB) FindUserByUsername(username string) (*model.User, error) {
 func (d *DB) FindUserByFeishu(unionID string) (*model.User, error) {
 	var u model.User
 	err := d.Preload("Groups").Where("feishu_union_id = ?", unionID).First(&u).Error
+	return &u, err
+}
+
+func (d *DB) FindUserByGithub(id string) (*model.User, error) {
+	var u model.User
+	err := d.Preload("Groups").Where("github_id = ?", id).First(&u).Error
 	return &u, err
 }
 
@@ -278,6 +285,8 @@ func (d *DB) CleanupExpired() {
 	now := time.Now()
 	d.Where("expires_at < ?", now).Delete(&model.AuthCode{})
 	d.Where("expires_at < ?", now).Delete(&model.FeishuState{})
+	d.Where("expires_at < ?", now).Delete(&model.GithubState{})
+	d.Where("expires_at < ?", now).Delete(&model.GithubDeviceFlow{})
 	d.Where("expires_at < ? OR revoked = ?", now.Add(-72*time.Hour), true).Delete(&model.RefreshToken{})
 	d.Where("expires_at < ?", now.Add(-72*time.Hour)).Delete(&model.Session{})
 }

@@ -6,6 +6,11 @@ import { getSettings, saveSettings, getVersion, checkUpdate, upgrade } from '../
 const feishuAppID = ref('')
 const feishuAppSecret = ref('')
 const feishuCallback = ref('')
+const githubClientID = ref('')
+const githubClientSecret = ref('')
+const githubMode = ref('device')
+const githubCallback = ref('')
+const githubSaving = ref(false)
 const oidcEndpoints = ref({})
 const saving = ref(false)
 const sessionTTL = ref(24)
@@ -20,6 +25,9 @@ onMounted(async () => {
     const s = await getSettings()
     feishuAppID.value = s.feishu_app_id || ''
     feishuCallback.value = s.feishu_callback || ''
+    githubClientID.value = s.github_client_id || ''
+    githubMode.value = s.github_mode || 'device'
+    githubCallback.value = s.github_callback || ''
     sessionTTL.value = s.session_ttl_hours || 24
     oidcEndpoints.value = { ...(s.oidc_endpoints || {}), scope: s.oidc_scope || 'openid profile email' }
   } catch (e) {
@@ -118,6 +126,27 @@ async function copyCallback() {
   await copyText(feishuCallback.value)
 }
 
+async function copyGithubCallback() {
+  await copyText(githubCallback.value)
+}
+
+async function saveGithub() {
+  githubSaving.value = true
+  try {
+    await saveSettings({
+      github_client_id: githubClientID.value.trim(),
+      github_client_secret: githubClientSecret.value,
+      github_mode: githubMode.value,
+    })
+    githubClientSecret.value = ''
+    ElMessage.success(githubClientID.value.trim() ? '已保存' : '已停用 GitHub 登录')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    githubSaving.value = false
+  }
+}
+
 async function save() {
   saving.value = true
   try {
@@ -160,6 +189,49 @@ async function save() {
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
       </el-form-item>
     </el-form>
+
+    <h3>GitHub 登录</h3>
+    <p class="dim">
+      设备码模式适合局域网 / CLI 场景：用户在自己设备上打开 GitHub 输入代码即可，无需公网回调地址；
+      OAuth 回调模式适合门户有公网地址的部署。服务端需能访问 github.com。
+    </p>
+    <el-form label-width="110px" style="max-width: 720px">
+      <el-form-item label="登录模式">
+        <el-radio-group v-model="githubMode">
+          <el-radio value="device">设备码（CLI / 局域网）</el-radio>
+          <el-radio value="oauth">OAuth 回调（需公网）</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <el-form-item label="Client ID">
+        <el-input v-model="githubClientID" placeholder="GitHub OAuth App 的 Client ID，留空停用 GitHub 登录" />
+      </el-form-item>
+      <el-form-item label="Client Secret">
+        <el-input
+          v-model="githubClientSecret"
+          type="password"
+          show-password
+          placeholder="OAuth 回调模式必填；设备码模式可留空，留空表示不修改"
+        />
+      </el-form-item>
+      <el-form-item v-if="githubMode === 'oauth'" label="回调地址">
+        <el-input :model-value="githubCallback" readonly>
+          <template #append>
+            <el-button @click="copyGithubCallback">复制</el-button>
+          </template>
+        </el-input>
+        <div class="dim" style="line-height: 1.6; margin-top: 4px">
+          请将此地址填入 GitHub OAuth App 的 Authorization callback URL。
+        </div>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="githubSaving" @click="saveGithub">保存</el-button>
+      </el-form-item>
+    </el-form>
+    <p class="dim" style="line-height: 1.7">
+      配置步骤：GitHub → Settings → Developer settings → OAuth Apps 新建或编辑应用；
+      设备码模式必须在应用设置中勾选 <b>Enable Device Flow</b>，且无需公网回调地址；
+      OAuth 回调模式需把上方回调地址加入应用。
+    </p>
 
     <h3>会话设置</h3>
     <p class="dim">登录会话的有效时长（小时），期间访问会自动续期；默认 24 小时（当天有效），对修改后新登录的会话生效。</p>

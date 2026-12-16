@@ -64,6 +64,23 @@ export const feishuLoginURL = (next) =>
 export const getFeishuEnabled = () =>
   request('/api/auth/feishu/enabled').then((d) => !!d.enabled)
 
+// ---- GitHub 登录 ----
+// device = 设备码模式（CLI/局域网，不需要公网回调）；oauth = 授权码回调模式
+export const getGithubEnabled = () =>
+  request('/api/auth/github/enabled').then((d) => ({
+    enabled: !!(d && d.enabled),
+    mode: (d && d.mode) || 'device',
+  }))
+export const githubLoginURL = (next) =>
+  `/api/auth/github/start${next ? `?next=${encodeURIComponent(next)}` : ''}`
+export const startGithubDevice = () =>
+  request('/api/auth/github/device/start', { method: 'POST' })
+export const pollGithubDevice = (id) =>
+  request('/api/auth/github/device/poll', {
+    method: 'POST',
+    body: JSON.stringify({ id }),
+  })
+
 // ---- 应用入口 ----
 export const getApps = () => request('/api/apps')
 

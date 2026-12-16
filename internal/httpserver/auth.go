@@ -104,6 +104,7 @@ func userBrief(u *model.User) map[string]any {
 		"id": u.ID, "username": u.Username, "name": u.Name,
 		"email": u.Email, "groups": groups, "active": u.Active,
 		"must_change_password": u.MustChangePasswd, "feishu": u.FeishuUnionID != "",
+		"github": u.GithubID != "",
 	}
 }
 
