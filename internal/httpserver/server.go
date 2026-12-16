@@ -23,6 +23,7 @@ type Server struct {
 	issuerAliases map[string]string // 请求 base URL -> 允许的别名 issuer，如 http://raspberrypi.local
 	version       string            // 构建期注入的版本号
 	githubAPI     string            // GitHub API 基地址（自更新用，测试可替换）
+	githubOAuth   string            // GitHub OAuth 基地址（Device Flow / 授权码，测试可替换）
 	mux           *http.ServeMux
 }
 
@@ -36,7 +37,7 @@ func New(db *store.DB, tm *token.Manager, issuer, version string, aliases ...str
 		}
 	}
 	s := &Server{db: db, tm: tm, issuer: issuer, issuerAliases: aliasMap, version: version,
-		githubAPI: defaultGithubAPI, mux: http.NewServeMux()}
+		githubAPI: defaultGithubAPI, githubOAuth: "https://github.com", mux: http.NewServeMux()}
 	s.routes()
 	return s
 }
@@ -70,6 +71,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/auth/feishu/enabled", s.handleFeishuEnabled)
 	s.mux.HandleFunc("GET /api/auth/feishu/start", s.handleFeishuStart)
 	s.mux.HandleFunc("GET /api/auth/feishu/callback", s.handleFeishuCallback)
+	s.mux.HandleFunc("GET /api/auth/github/enabled", s.handleGithubEnabled)
+	s.mux.HandleFunc("GET /api/auth/github/start", s.handleGithubStart)
+	s.mux.HandleFunc("GET /api/auth/github/callback", s.handleGithubCallback)
+	s.mux.HandleFunc("POST /api/auth/github/device/start", s.handleGithubDeviceStart)
+	s.mux.HandleFunc("POST /api/auth/github/device/poll", s.handleGithubDevicePoll)
 	s.mux.HandleFunc("GET /api/apps", s.requireSession(s.handleApps))
 
 	// 管理端 API（admin 组）

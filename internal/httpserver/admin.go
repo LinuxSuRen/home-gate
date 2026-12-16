@@ -462,10 +462,20 @@ func (s *Server) handleAdminAudit(w http.ResponseWriter, r *http.Request, admin 
 
 func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request, admin *model.User) {
 	appID, _, _ := s.feishuConfig()
+	gh := s.githubConfig()
 	// 应用接入端点：接入方按此填写（非 OIDC 发现的需显式端点）
 	base := s.baseURL(r)
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
 		"feishu_app_id": appID, "feishu_enabled": appID != "",
+		// 服务端出站 HTTP 代理（GitHub / 飞书登录、版本检查等）
+		"http_proxy_url":          s.db.GetSetting("http_proxy_url"),
+		"http_proxy_username":     s.db.GetSetting("http_proxy_user"),
+		"http_proxy_enabled":      s.db.GetSetting("http_proxy_url") != "",
+		"http_proxy_password_set": s.db.GetSetting("http_proxy_pass") != "",
+		// GitHub 上游登录（device = 设备码/CLI 模式，oauth = 授权码回调模式）
+		"github_client_id": gh.ClientID, "github_mode": gh.Mode,
+		"github_enabled":  gh.enabled(),
+		"github_callback": base + "/api/auth/github/callback",
 		// 登录会话有效时长（小时）：默认 24（当天有效），管理员可调
 		"session_ttl_hours": s.db.GetSettingInt("session_ttl_hours", 24),
 		// 飞书登录回调地址：需加入飞书开放平台应用的重定向 URL 白名单
@@ -484,9 +494,15 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request, 
 
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request, admin *model.User) {
 	var req struct {
-		FeishuAppID      string `json:"feishu_app_id"`
-		FeishuAppSecret  string `json:"feishu_app_secret"`
-		SessionTTLHours  *int   `json:"session_ttl_hours"`
+		FeishuAppID        string  `json:"feishu_app_id"`
+		FeishuAppSecret    string  `json:"feishu_app_secret"`
+		HTTPProxyURL       *string `json:"http_proxy_url"`
+		HTTPProxyUsername  *string `json:"http_proxy_username"`
+		HTTPProxyPassword  *string `json:"http_proxy_password"`
+		GithubClientID     *string `json:"github_client_id"`
+		GithubClientSecret *string `json:"github_client_secret"`
+		GithubMode         *string `json:"github_mode"`
+		SessionTTLHours    *int    `json:"session_ttl_hours"`
 	}
 	if err := readJSONBody(r, &req); err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
@@ -517,6 +533,75 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request, adm
 			return
 		}
 		detail += "飞书上游配置 "
+	}
+	if req.HTTPProxyURL != nil {
+		normalized, err := normalizeProxyURL(*req.HTTPProxyURL)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if normalized == "" {
+			for _, key := range []string{"http_proxy_url", "http_proxy_user", "http_proxy_pass"} {
+				if err := s.db.SetSetting(key, ""); err != nil {
+					apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+					return
+				}
+			}
+			detail += "HTTP 代理停用 "
+		} else {
+			if err := s.db.SetSetting("http_proxy_url", normalized); err != nil {
+				apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+				return
+			}
+			if req.HTTPProxyUsername != nil {
+				user := strings.TrimSpace(*req.HTTPProxyUsername)
+				if err := s.db.SetSetting("http_proxy_user", user); err != nil {
+					apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+					return
+				}
+				if user == "" {
+					if err := s.db.SetSetting("http_proxy_pass", ""); err != nil {
+						apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+						return
+					}
+				}
+			}
+			if req.HTTPProxyPassword != nil && *req.HTTPProxyPassword != "" {
+				if s.db.GetSetting("http_proxy_user") != "" {
+					if err := s.db.SetSetting("http_proxy_pass", *req.HTTPProxyPassword); err != nil {
+						apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+						return
+					}
+				}
+			}
+			detail += "HTTP 代理 "
+		}
+	}
+	if req.GithubMode != nil {
+		mode := strings.TrimSpace(*req.GithubMode)
+		if mode != "device" && mode != "oauth" {
+			apiError(w, http.StatusBadRequest, "invalid_request", "GitHub 登录模式仅支持 device 或 oauth")
+			return
+		}
+		if err := s.db.SetSetting("github_mode", mode); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "GitHub 登录模式 "
+	}
+	if req.GithubClientID != nil {
+		if err := s.db.SetSetting("github_client_id", strings.TrimSpace(*req.GithubClientID)); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "GitHub Client ID "
+	}
+	if req.GithubClientSecret != nil && *req.GithubClientSecret != "" {
+		if err := s.db.SetSetting("github_client_secret", *req.GithubClientSecret); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "GitHub Client Secret "
 	}
 	if detail == "" {
 		detail = "无变更"

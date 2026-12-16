@@ -6,6 +6,16 @@ import { getSettings, saveSettings, getVersion, checkUpdate, upgrade } from '../
 const feishuAppID = ref('')
 const feishuAppSecret = ref('')
 const feishuCallback = ref('')
+const githubClientID = ref('')
+const githubClientSecret = ref('')
+const githubMode = ref('device')
+const githubCallback = ref('')
+const githubSaving = ref(false)
+const httpProxyURL = ref('')
+const httpProxyUsername = ref('')
+const httpProxyPassword = ref('')
+const httpProxyPasswordSet = ref(false)
+const httpProxySaving = ref(false)
 const oidcEndpoints = ref({})
 const saving = ref(false)
 const sessionTTL = ref(24)
@@ -20,6 +30,12 @@ onMounted(async () => {
     const s = await getSettings()
     feishuAppID.value = s.feishu_app_id || ''
     feishuCallback.value = s.feishu_callback || ''
+    githubClientID.value = s.github_client_id || ''
+    githubMode.value = s.github_mode || 'device'
+    githubCallback.value = s.github_callback || ''
+    httpProxyURL.value = s.http_proxy_url || ''
+    httpProxyUsername.value = s.http_proxy_username || ''
+    httpProxyPasswordSet.value = !!s.http_proxy_password_set
     sessionTTL.value = s.session_ttl_hours || 24
     oidcEndpoints.value = { ...(s.oidc_endpoints || {}), scope: s.oidc_scope || 'openid profile email' }
   } catch (e) {
@@ -118,6 +134,49 @@ async function copyCallback() {
   await copyText(feishuCallback.value)
 }
 
+async function copyGithubCallback() {
+  await copyText(githubCallback.value)
+}
+
+async function saveHTTPProxy() {
+  httpProxySaving.value = true
+  try {
+    await saveSettings({
+      http_proxy_url: httpProxyURL.value.trim(),
+      http_proxy_username: httpProxyUsername.value.trim(),
+      http_proxy_password: httpProxyPassword.value,
+    })
+    if (!httpProxyURL.value.trim()) {
+      httpProxyPasswordSet.value = false
+    } else if (httpProxyPassword.value) {
+      httpProxyPasswordSet.value = true
+    }
+    httpProxyPassword.value = ''
+    ElMessage.success(httpProxyURL.value.trim() ? '已保存' : '已停用 HTTP 代理')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    httpProxySaving.value = false
+  }
+}
+
+async function saveGithub() {
+  githubSaving.value = true
+  try {
+    await saveSettings({
+      github_client_id: githubClientID.value.trim(),
+      github_client_secret: githubClientSecret.value,
+      github_mode: githubMode.value,
+    })
+    githubClientSecret.value = ''
+    ElMessage.success(githubClientID.value.trim() ? '已保存' : '已停用 GitHub 登录')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    githubSaving.value = false
+  }
+}
+
 async function save() {
   saving.value = true
   try {
@@ -158,6 +217,75 @@ async function save() {
       </el-form-item>
       <el-form-item>
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </el-form-item>
+    </el-form>
+
+    <h3>GitHub 登录</h3>
+    <p class="dim">
+      设备码模式适合局域网 / CLI 场景：用户在自己设备上打开 GitHub 输入代码即可，无需公网回调地址；
+      OAuth 回调模式适合门户有公网地址的部署。服务端需能访问 github.com。
+    </p>
+    <el-form label-width="110px" style="max-width: 720px">
+      <el-form-item label="登录模式">
+        <el-radio-group v-model="githubMode">
+          <el-radio value="device">设备码（CLI / 局域网）</el-radio>
+          <el-radio value="oauth">OAuth 回调（需公网）</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <el-form-item label="Client ID">
+        <el-input v-model="githubClientID" placeholder="GitHub OAuth App 的 Client ID，留空停用 GitHub 登录" />
+      </el-form-item>
+      <el-form-item label="Client Secret">
+        <el-input
+          v-model="githubClientSecret"
+          type="password"
+          show-password
+          placeholder="OAuth 回调模式必填；设备码模式可留空，留空表示不修改"
+        />
+      </el-form-item>
+      <el-form-item v-if="githubMode === 'oauth'" label="回调地址">
+        <el-input :model-value="githubCallback" readonly>
+          <template #append>
+            <el-button @click="copyGithubCallback">复制</el-button>
+          </template>
+        </el-input>
+        <div class="dim" style="line-height: 1.6; margin-top: 4px">
+          请将此地址填入 GitHub OAuth App 的 Authorization callback URL。
+        </div>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="githubSaving" @click="saveGithub">保存</el-button>
+      </el-form-item>
+    </el-form>
+    <p class="dim" style="line-height: 1.7">
+      配置步骤：GitHub → Settings → Developer settings → OAuth Apps 新建或编辑应用；
+      设备码模式必须在应用设置中勾选 <b>Enable Device Flow</b>，且无需公网回调地址；
+      OAuth 回调模式需把上方回调地址加入应用。
+    </p>
+
+    <h3>HTTP 代理</h3>
+    <p class="dim">
+      用于 home-gate 服务端的出站 HTTP 请求（GitHub / 飞书上游登录、版本检查等）。
+      浏览器访问门户不经过此代理；代理地址留空并保存即停用。未配置时沿用系统
+      <code>HTTP_PROXY</code> / <code>HTTPS_PROXY</code> 环境变量。
+    </p>
+    <el-form label-width="110px" style="max-width: 720px">
+      <el-form-item label="代理地址">
+        <el-input v-model="httpProxyURL" placeholder="http://192.168.1.10:7890" />
+      </el-form-item>
+      <el-form-item label="用户名">
+        <el-input v-model="httpProxyUsername" placeholder="可选" />
+      </el-form-item>
+      <el-form-item label="密码">
+        <el-input
+          v-model="httpProxyPassword"
+          type="password"
+          show-password
+          :placeholder="httpProxyPasswordSet ? '已保存，留空表示不修改' : '可选'"
+        />
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="httpProxySaving" @click="saveHTTPProxy">保存</el-button>
       </el-form-item>
     </el-form>
 

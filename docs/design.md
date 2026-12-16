@@ -10,7 +10,7 @@
   浏览器 ──────────▶│  门户 UI（应用入口、用户中心、管理台）  │
                     │  OAuth2 授权服务器 + OIDC Provider   │
                     │  DCR 注册端点（RFC 7591/7592，受保护）│
-                    │  用户库（本地账号 + 飞书联邦）/ 审计   │
+                    │  用户库（本地账号 + 上游联邦）/ 审计   │
                     └──────┬──────────────┬──────────────┘
                      授权码+PKCE      JWKS 验签（EdDSA JWT）
                     ┌──────▼──────┐  ┌────▼──────────┐
@@ -21,13 +21,13 @@
 
 - 门户是唯一登录点：登录 gate 后访问任一子系统，子系统重定向到 `/oauth2/authorize`，gate 检测到已有会话即免登录发授权码（SSO）。
 - 登出：RP-initiated logout，销毁 gate 会话并回跳 `post_logout_redirect_uri`。
-- 身份源：本地账号（admin 兜底运维）+ 飞书 OAuth 上游。
+- 身份源：本地账号（admin 兜底运维）+ 飞书 / GitHub 上游联邦登录。
 
 ## 2. 关键决策（已与研发确认）
 
 | 决策点 | 结论 |
 |---|---|
-| 身份源 | 本地账号 + 飞书上游联邦 |
+| 身份源 | 本地账号 + 飞书 / GitHub 上游联邦 |
 | 子系统账号 | SSO 首次登录自动开户，赋默认角色，管理员事后调整 |
 | 角色映射 | gate 统一用户组，经 id_token/userinfo 的 `groups` 声明下发；子系统按 client 级映射表换算本地角色 |
 | HTTP 框架 | 标准库 `net/http`（零额外部依赖） |
@@ -48,13 +48,15 @@
 
 ## 4. 数据模型（GORM + 纯 Go SQLite）
 
-- **User**：id, username, password_hash(空=仅联邦), name, email, feishu_union_id(唯一), must_change_password, active
+- **User**：id, username, password_hash(空=仅联邦), name, email, feishu_union_id(唯一), github_id(GitHub 数字 ID), must_change_password, active
 - **Group**：id, name(唯一)；**UserGroup** 关联。内置组：admin / operate / view（与应用角色对齐）
 - **Session**：id(随机 token, cookie `gate_session`), user_id, expires_at, created_ip；滑动续期
 - **Client**：client_id, client_secret_hash, name, redirect_uris(JSON), scopes, token_endpoint_auth_method(confidential/public), portal_url, groups_map(JSON: gate组→子系统角色), active, reg_token(用于 RFC 7592 管理凭据)
 - **InitialToken**：token_hash, remark, expires_at, revoked
 - **SigningKey**：kid, ed25519 私钥（创建即持久化，多 key 共存实现轮换）
 - **AuthCode**：code, client_id, user_id, redirect_uri, scope, nonce, code_challenge, method, expires_at（一次性）
+- **FeishuState / GithubState**：上游登录 state（防 CSRF，10 分钟有效）
+- **GithubDeviceFlow**：GitHub 设备码登录会话；浏览器只持有随机 id，device_code 仅存服务端，过期自动清理
 - **AuditLog**：time, actor, action(login/logout/authorize/token/dcr/…), detail, ip
 
 ## 5. 令牌
@@ -67,8 +69,11 @@
 
 - `POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`、`POST /api/auth/change-password`
 - `GET /api/auth/feishu/start`、`GET /api/auth/feishu/callback`（state 防 CSRF，自动 provision：按 union_id 命中或建新账号）
+- `GET /api/auth/github/enabled`：公开探测 GitHub 登录是否启用及当前模式（device / oauth）
+- `GET /api/auth/github/start`、`GET /api/auth/github/callback`：OAuth 授权码模式（需公网回调）
+- `POST /api/auth/github/device/start`、`POST /api/auth/github/device/poll`：设备码模式（CLI / 局域网，无需公网回调）
 - `GET /api/apps`：已接入系统卡片（来自 Client.portal_url）
-- 管理端（admin 组）：`/api/admin/users`、`/api/admin/groups`、`/api/admin/clients`（吊销/重置 secret）、`/api/admin/initial-tokens`、`/api/admin/audit`、`/api/admin/settings`（飞书 app 凭据）
+- 管理端（admin 组）：`/api/admin/users`、`/api/admin/groups`、`/api/admin/clients`（吊销/重置 secret）、`/api/admin/initial-tokens`、`/api/admin/audit`、`/api/admin/settings`（飞书 / GitHub 上游凭据、出站 HTTP 代理）
 
 ## 7. 应用接入改造
 

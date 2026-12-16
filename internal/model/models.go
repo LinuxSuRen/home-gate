@@ -12,6 +12,7 @@ type User struct {
 	Name             string    `gorm:"size:128" json:"name"`
 	Email            string    `gorm:"size:128" json:"email"`
 	FeishuUnionID    string    `gorm:"index;size:64" json:"-"` // 空 = 非联邦；唯一性由联邦登录查重保证
+	GithubID         string    `gorm:"index;size:64" json:"-"` // 空 = 非联邦；GitHub 用户数字 ID
 	MustChangePasswd bool      `json:"must_change_password"`
 	Active           bool      `json:"active"`
 	Groups           []Group   `gorm:"many2many:user_groups;" json:"groups"`
@@ -150,6 +151,23 @@ type FeishuState struct {
 	State     string `gorm:"primarykey;size:64"`
 	ReturnTo  string
 	ExpiresAt time.Time
+}
+
+// GithubState GitHub OAuth 回调 state（防 CSRF，10 分钟有效）
+type GithubState struct {
+	State     string `gorm:"primarykey;size:64"`
+	ReturnTo  string
+	ExpiresAt time.Time
+}
+
+// GithubDeviceFlow GitHub Device Flow 会话：device_code 仅保存在服务端，
+// 浏览器只拿到随机 id，用于轮询授权结果。
+type GithubDeviceFlow struct {
+	ID         string `gorm:"primarykey;size:64"`
+	DeviceCode string `gorm:"size:256"`
+	Interval   int
+	ExpiresAt  time.Time
+	CreatedAt  time.Time
 }
 
 // AuditLog 审计日志

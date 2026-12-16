@@ -15,7 +15,7 @@
 - **后端**：Golang（标准库 net/http + GORM + 纯 Go SQLite，无 CGO，单二进制）
 - **前端**：Vue 3 + Vite + Element Plus，构建产物经 `go:embed` 嵌入二进制
 - **协议**：OAuth 2.0 授权码 + PKCE、refresh token（轮换）、OIDC 发现、JWKS（Ed25519）、RP-initiated logout、受保护 DCR
-- **身份源**：本地账号（初始 admin 兜底运维）+ 飞书上游联邦登录（可选）
+- **身份源**：本地账号（初始 admin 兜底运维）+ 飞书 / GitHub 上游联邦登录（可选）
 - **角色**：门户统一用户组（admin / operate / view 及自定义），经 `groups` 声明下发，各应用按映射换算本地角色
 
 ## 快速开始
@@ -52,6 +52,31 @@ docker run -d -p 8080:8080 -v ./data:/data ghcr.io/linuxsuren/home-gate:latest
 - 下载强制校验 Release 附带的 `.sha256` 文件，且仅接受 GitHub 官方域名的下载地址；升级异常时自动回滚 `.old` 备份。
 - `GET /api/version` 为公开端点，会暴露当前版本号与运行平台（自托管场景可接受）；如需隐藏，请在反向代理层限制该路径。
 - systemd 部署时升级会通过 `systemctl restart` 重启服务（fork 出的子进程会脱离 cgroup 监管）；dev/源码构建拒绝自更新。
+
+### GitHub 登录（设备码 / OAuth 回调）
+
+管理后台「设置 → GitHub 登录」支持两种上游模式：
+
+- **设备码（默认，适合局域网 / CLI）**：不需要公网回调地址。登录页点击「使用 GitHub 登录」后展示一次性代码，
+  在任意设备的浏览器打开 `github.com/login/device` 输入代码即可完成登录；服务端只需能出网访问 `github.com`。
+- **OAuth 回调（适合公网部署）**：把设置页展示的回调地址填入 GitHub OAuth App 的 Authorization callback URL。
+
+配置步骤：
+
+1. GitHub → Settings → Developer settings → OAuth Apps 新建或编辑应用；
+2. 设备码模式必须在应用设置中勾选 **Enable Device Flow**；
+3. 把 Client ID（OAuth 回调模式还需要 Client Secret）填入门户设置页并保存。
+
+首次 GitHub 登录会按 GitHub 数字 ID 自动开户并加入 `view` 组，管理员可在用户管理中调整组；账号禁用后无法再次登录。
+
+### HTTP 代理
+
+管理后台「设置 → HTTP 代理」可配置 home-gate **服务端出站请求**使用的 HTTP/HTTPS 代理，适用于 GitHub / 飞书上游登录、版本检查等场景：
+
+- 支持代理地址 + 可选用户名/密码；代理地址留空并保存即停用；
+- 未配置时沿用系统 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量；
+- 只影响服务端出站请求，浏览器访问门户不经过该代理；
+- 代理密码不会通过设置接口回传。
 
 ## 接入一个系统（应用视角）
 
