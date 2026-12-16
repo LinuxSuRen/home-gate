@@ -17,6 +17,7 @@
 - **协议**：OAuth 2.0 授权码 + PKCE、refresh token（轮换）、OIDC 发现、JWKS（Ed25519）、RP-initiated logout、受保护 DCR
 - **身份源**：本地账号（初始 admin 兜底运维）+ 飞书 / GitHub 上游联邦登录（可选）
 - **角色**：门户统一用户组（admin / operate / view 及自定义），经 `groups` 声明下发，各应用按映射换算本地角色
+- **匿名入口**：门户首页不强制登录，访客可浏览管理员标记为「公开」的链接；登录按钮位于右上角
 
 ## 快速开始
 
@@ -52,6 +53,11 @@ docker run -d -p 8080:8080 -v ./data:/data ghcr.io/linuxsuren/home-gate:latest
 - 下载强制校验 Release 附带的 `.sha256` 文件，且仅接受 GitHub 官方域名的下载地址；升级异常时自动回滚 `.old` 备份。
 - `GET /api/version` 为公开端点，会暴露当前版本号与运行平台（自托管场景可接受）；如需隐藏，请在反向代理层限制该路径。
 - systemd 部署时升级会通过 `systemctl restart` 重启服务（fork 出的子进程会脱离 cgroup 监管）；dev/源码构建拒绝自更新。
+
+### 匿名公开入口
+
+- 未登录访客访问门户首页时只展示「公开」链接（管理后台 → 链接管理 → 公开开关），其余链接与 OAuth 应用需登录后可见。
+- 登录入口在页面右上角；OAuth 授权等需要身份的流程仍会跳转 `/login?next=…`，登录后回到原地址。
 
 ### GitHub 登录（设备码 / OAuth 回调）
 

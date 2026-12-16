@@ -1,12 +1,26 @@
 <script setup>
-import { ref, onMounted } from 'vue'
-import { getApps } from '../api'
+import { ref, computed, watch, onMounted } from 'vue'
+import { getApps, getPublicLinks } from '../api'
 
+const props = defineProps({ me: { type: Object, default: null } })
 const cards = ref([])
 const loading = ref(true)
+const anonymous = computed(() => !props.me)
 
-onMounted(async () => {
+async function loadCards() {
+  loading.value = true
   try {
+    if (anonymous.value) {
+      // 未登录只看公开链接，不回退到需要会话的 /api/apps
+      cards.value = ((await getPublicLinks()) || []).map((l) => ({
+        key: `link-${l.name}-${l.url}`,
+        name: l.name,
+        description: l.description,
+        logo_url: l.logo_url,
+        url: l.url,
+      }))
+      return
+    }
     const data = (await getApps()) || {}
     const oauth = ((data.apps) || []).map((a) => ({
       key: `app-${a.client_id}`,
@@ -28,7 +42,11 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(loadCards)
+// 登录态变化（退出登录等）时重新按可见范围加载，避免把已登录数据留给匿名视图
+watch(() => props.me, loadCards)
 
 function fallbackLogo(name) {
   return (name || '?').trim().charAt(0).toUpperCase()
@@ -43,8 +61,16 @@ function onLogoError(e) {
 <template>
   <div class="page">
     <h2 style="margin-top: 0">应用中心</h2>
+    <p v-if="anonymous" class="dim" style="margin-top: -8px">
+      当前为公开入口，仅展示管理员公开的链接；登录后可查看全部应用。
+    </p>
     <p v-if="loading" class="dim">正在加载…</p>
-    <el-empty v-else-if="cards.length === 0" description="暂无已接入系统，可在管理后台通过 DCR 注册客户端并配置入口地址" />
+    <el-empty
+      v-else-if="cards.length === 0"
+      :description="anonymous
+        ? '暂无公开链接，登录后可查看完整应用中心'
+        : '暂无已接入系统，可在管理后台通过 DCR 注册客户端并配置入口地址'"
+    />
     <div v-else class="apps-grid">
       <a v-for="card in cards" :key="card.key" :href="card.url" class="app-card" target="_blank">
         <div class="app-card__logo">

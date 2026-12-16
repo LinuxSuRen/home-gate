@@ -8,6 +8,37 @@ import (
 
 // ---- 链接管理（纯链接应用入口，无 SSO） ----
 
+// linkCard 门户卡片上的链接；管理端与公开接口共用同一形状。
+type linkCard struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	LogoURL     string `json:"logo_url"`
+	URL         string `json:"url"`
+}
+
+func toLinkCards(rows []model.AppLink) []linkCard {
+	out := make([]linkCard, 0, len(rows))
+	for _, l := range rows {
+		out = append(out, linkCard{
+			Name: l.Name, Description: l.Description, LogoURL: l.LogoURL, URL: l.URL,
+		})
+	}
+	return out
+}
+
+// handlePublicLinks 匿名访客可见的公开链接（无需登录）。
+func (s *Server) handlePublicLinks(w http.ResponseWriter, r *http.Request) {
+	var rows []model.AppLink
+	if err := s.db.Where("active = ? AND public = ?", true, true).
+		Order("sort").Order("id").Find(&rows).Error; err != nil {
+		apiError(w, http.StatusInternalServerError, "server_error", "加载公开链接失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"links": toLinkCards(rows),
+	}})
+}
+
 func (s *Server) handleAdminListLinks(w http.ResponseWriter, r *http.Request, admin *model.User) {
 	var links []model.AppLink
 	if err := s.db.Order("sort").Order("id").Find(&links).Error; err != nil {
@@ -28,6 +59,7 @@ func (s *Server) handleAdminCreateLink(w http.ResponseWriter, r *http.Request, a
 		URL         string `json:"url"`
 		Sort        int    `json:"sort"`
 		Active      *bool  `json:"active"`
+		Public      *bool  `json:"public"`
 	}
 	if err := readJSONBody(r, &req); err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
@@ -41,9 +73,13 @@ func (s *Server) handleAdminCreateLink(w http.ResponseWriter, r *http.Request, a
 	if req.Active != nil {
 		active = *req.Active
 	}
+	public := false
+	if req.Public != nil {
+		public = *req.Public
+	}
 	link := &model.AppLink{
 		Name: req.Name, Description: req.Description, LogoURL: req.LogoURL,
-		URL: req.URL, Sort: req.Sort, Active: active,
+		URL: req.URL, Sort: req.Sort, Active: active, Public: public,
 	}
 	if err := s.db.Create(link).Error; err != nil {
 		apiError(w, http.StatusInternalServerError, "server_error", "创建链接失败")
@@ -71,6 +107,7 @@ func (s *Server) handleAdminUpdateLink(w http.ResponseWriter, r *http.Request, a
 		URL         *string `json:"url"`
 		Sort        *int    `json:"sort"`
 		Active      *bool   `json:"active"`
+		Public      *bool   `json:"public"`
 	}
 	if err := readJSONBody(r, &req); err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
@@ -102,6 +139,9 @@ func (s *Server) handleAdminUpdateLink(w http.ResponseWriter, r *http.Request, a
 	}
 	if req.Active != nil {
 		updates["active"] = *req.Active
+	}
+	if req.Public != nil {
+		updates["public"] = *req.Public
 	}
 	if len(updates) > 0 {
 		if err := s.db.Model(&link).Updates(updates).Error; err != nil {

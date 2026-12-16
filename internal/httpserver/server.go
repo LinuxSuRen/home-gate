@@ -48,6 +48,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/version", s.handleVersion)
 	s.mux.HandleFunc("GET /.well-known/openid-configuration", s.handleDiscovery)
 	s.mux.HandleFunc("GET /.well-known/jwks.json", s.handleJWKS)
+	s.mux.HandleFunc("GET /api/public/links", s.handlePublicLinks)
 
 	// OAuth2 / OIDC
 	s.mux.HandleFunc("GET /oauth2/authorize", s.handleAuthorize)

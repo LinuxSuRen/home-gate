@@ -642,3 +642,65 @@ func TestIssuerAliases(t *testing.T) {
 		t.Errorf("unknown host should fall back to main issuer, got %q", got)
 	}
 }
+
+// TestPublicLinksAnonymous 匿名访客只能看到「启用且公开」的链接；
+// 需登录的链接、停用的公开链接以及 OAuth 应用都不对匿名暴露。
+func TestPublicLinksAnonymous(t *testing.T) {
+	s := newTestServer(t)
+	h := s.Handler()
+	adminHdr := loginAdmin(t, h)
+
+	linkID := func(body string) float64 {
+		t.Helper()
+		w, out := doJSON(t, h, "POST", "/api/admin/links", body, adminHdr)
+		if w.Code != http.StatusOK {
+			t.Fatalf("create link %s: %d %s", body, w.Code, w.Body.String())
+		}
+		return out["data"].(map[string]any)["id"].(float64)
+	}
+	publicID := linkID(`{"name":"公开影音","url":"https://media.test","public":true}`)
+	privateID := linkID(`{"name":"内部下载","url":"https://dl.test"}`)
+	linkID(`{"name":"停用公开","url":"https://off.test","public":true,"active":false}`)
+
+	publicNames := func() []string {
+		t.Helper()
+		w, out := doJSON(t, h, "GET", "/api/public/links", "", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("public links: %d %s", w.Code, w.Body.String())
+		}
+		rows := out["data"].(map[string]any)["links"].([]any)
+		names := make([]string, 0, len(rows))
+		for _, row := range rows {
+			names = append(names, row.(map[string]any)["name"].(string))
+		}
+		return names
+	}
+	requireNames := func(want ...string) {
+		t.Helper()
+		got := publicNames()
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("public links = %v, want %v", got, want)
+		}
+	}
+
+	requireNames("公开影音")
+
+	// 默认创建的链接不公开：匿名不可见；改为公开后立即生效。
+	url := fmt.Sprintf("/api/admin/links/%d", int(privateID))
+	if w, _ := doJSON(t, h, "PUT", url, `{"public":true}`, adminHdr); w.Code != http.StatusOK {
+		t.Fatalf("update link public: %d %s", w.Code, w.Body.String())
+	}
+	requireNames("公开影音", "内部下载")
+
+	// 公开但停用的链接不对匿名展示。
+	url = fmt.Sprintf("/api/admin/links/%d", int(publicID))
+	if w, _ := doJSON(t, h, "PUT", url, `{"active":false}`, adminHdr); w.Code != http.StatusOK {
+		t.Fatalf("disable link: %d %s", w.Code, w.Body.String())
+	}
+	requireNames("内部下载")
+
+	// 登录后应用中心仍需要会话，匿名访问返回 401。
+	if w, _ := doJSON(t, h, "GET", "/api/apps", "", nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous /api/apps: got %d, want 401", w.Code)
+	}
+}

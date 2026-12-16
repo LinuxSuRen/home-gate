@@ -139,6 +139,7 @@ async function submit() {
 
 <template>
   <div class="login-wrap">
+    <a class="login-back" href="/">返回门户</a>
     <el-card class="login-card">
       <div class="login-logo-wrap">
         <img src="/logo.svg" alt="Home Gate logo" class="login-logo" />
@@ -212,6 +213,17 @@ async function submit() {
   align-items: center;
   justify-content: center;
   background: var(--color-bg-base);
+}
+.login-back {
+  position: fixed;
+  top: 20px;
+  right: 24px;
+  font-size: 13px;
+  color: var(--color-text-dim);
+  text-decoration: none;
+}
+.login-back:hover {
+  color: var(--color-accent);
 }
 .login-card {
   width: 380px;

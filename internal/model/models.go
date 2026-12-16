@@ -84,6 +84,7 @@ type AppLink struct {
 	URL         string    `gorm:"size:512" json:"url"` // 跳转地址
 	Sort        int       `json:"sort"`                // 越小越靠前
 	Active      bool      `json:"active"`
+	Public      bool      `json:"public"` // 公开链接：未登录访客在门户可见
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

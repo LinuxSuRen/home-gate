@@ -351,19 +351,7 @@ func (s *Server) handleApps(w http.ResponseWriter, r *http.Request, u *model.Use
 		apiError(w, http.StatusInternalServerError, "server_error", "加载失败")
 		return
 	}
-	type link struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-		LogoURL     string `json:"logo_url"`
-		URL         string `json:"url"` // 跳转目标
-	}
-	links := []link{}
-	for _, l := range linkRows {
-		links = append(links, link{
-			Name: l.Name, Description: l.Description, LogoURL: l.LogoURL, URL: l.URL,
-		})
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
-		"apps": apps, "links": links,
+		"apps": apps, "links": toLinkCards(linkRows),
 	}})
 }

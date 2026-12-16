@@ -7,7 +7,7 @@ const links = ref([])
 const loading = ref(true)
 const showDlg = ref(false)
 const editing = ref(null)
-const form = ref({ name: '', url: '', description: '', logo_url: '', sort: 0, active: true })
+const form = ref({ name: '', url: '', description: '', logo_url: '', sort: 0, active: true, public: false })
 
 async function loadAll() {
   loading.value = true
@@ -23,7 +23,7 @@ onMounted(loadAll)
 
 function openCreate() {
   editing.value = null
-  form.value = { name: '', url: '', description: '', logo_url: '', sort: 0, active: true }
+  form.value = { name: '', url: '', description: '', logo_url: '', sort: 0, active: true, public: false }
   showDlg.value = true
 }
 
@@ -32,6 +32,7 @@ function openEdit(l) {
   form.value = {
     name: l.name || '', url: l.url || '', description: l.description || '',
     logo_url: l.logo_url || '', sort: l.sort || 0, active: l.active !== false,
+    public: l.public === true,
   }
   showDlg.value = true
 }
@@ -87,6 +88,13 @@ async function handleRemove(l) {
           <el-tag :type="row.active ? 'success' : 'danger'" size="small">{{ row.active ? '启用' : '停用' }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="可见性" width="100">
+        <template #default="{ row }">
+          <el-tag :type="row.public ? 'warning' : 'info'" size="small">
+            {{ row.public ? '公开' : '登录可见' }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
           <el-button size="small" @click="openEdit(row)">编辑</el-button>
@@ -103,6 +111,10 @@ async function handleRemove(l) {
         <el-form-item label="Logo"><el-input v-model="form.logo_url" placeholder="图片地址，留空显示首字母" /></el-form-item>
         <el-form-item label="排序"><el-input-number v-model="form.sort" :min="0" /></el-form-item>
         <el-form-item label="状态"><el-switch v-model="form.active" /></el-form-item>
+        <el-form-item label="公开">
+          <el-switch v-model="form.public" />
+          <span class="dim" style="margin-left: 8px">未登录访客在门户可见</span>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showDlg = false">取消</el-button>
