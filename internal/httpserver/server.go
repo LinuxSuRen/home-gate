@@ -24,6 +24,7 @@ type Server struct {
 	version       string            // 构建期注入的版本号
 	githubAPI     string            // GitHub API 基地址（自更新用，测试可替换）
 	githubOAuth   string            // GitHub OAuth 基地址（Device Flow / 授权码，测试可替换）
+	faceLimit     *faceLimiter      // 人脸登录尝试频率限制
 	mux           *http.ServeMux
 }
 
@@ -37,7 +38,8 @@ func New(db *store.DB, tm *token.Manager, issuer, version string, aliases ...str
 		}
 	}
 	s := &Server{db: db, tm: tm, issuer: issuer, issuerAliases: aliasMap, version: version,
-		githubAPI: defaultGithubAPI, githubOAuth: "https://github.com", mux: http.NewServeMux()}
+		githubAPI: defaultGithubAPI, githubOAuth: "https://github.com",
+		faceLimit: newFaceLimiter(), mux: http.NewServeMux()}
 	s.routes()
 	return s
 }
@@ -77,6 +79,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/auth/github/callback", s.handleGithubCallback)
 	s.mux.HandleFunc("POST /api/auth/github/device/start", s.handleGithubDeviceStart)
 	s.mux.HandleFunc("POST /api/auth/github/device/poll", s.handleGithubDevicePoll)
+	s.mux.HandleFunc("GET /api/auth/face/enabled", s.handleFaceEnabled)
+	s.mux.HandleFunc("POST /api/auth/face/login", s.handleFaceLogin)
+	s.mux.HandleFunc("GET /api/auth/face/status", s.requireSession(s.handleFaceStatus))
+	s.mux.HandleFunc("POST /api/auth/face/enroll", s.requireSession(s.handleFaceEnroll))
+	s.mux.HandleFunc("DELETE /api/auth/face/enroll", s.requireSession(s.handleFaceDelete))
 	s.mux.HandleFunc("GET /api/apps", s.requireSession(s.handleApps))
 
 	// 管理端 API（admin 组）

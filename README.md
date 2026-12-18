@@ -18,6 +18,8 @@
 - **身份源**：本地账号（初始 admin 兜底运维）+ 飞书 / GitHub 上游联邦登录（可选）
 - **角色**：门户统一用户组（admin / operate / view 及自定义），经 `groups` 声明下发，各应用按映射换算本地角色
 - **匿名入口**：门户首页不强制登录，访客可浏览管理员标记为「公开」的链接；登录按钮位于右上角
+- **HTTPS**：管理后台可开启自签名 HTTPS，HTTP 自动跳转到 HTTPS，证书由程序自动生成
+- **人脸登录**：可选对接 face-recognition-server，普通用户可自行录入人脸并刷脸登录
 
 ## 快速开始
 
@@ -83,6 +85,31 @@ docker run -d -p 8080:8080 -v ./data:/data ghcr.io/linuxsuren/home-gate:latest
 - 未配置时沿用系统 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量；
 - 只影响服务端出站请求，浏览器访问门户不经过该代理；
 - 代理密码不会通过设置接口回传。
+
+### HTTPS（自签名证书）
+
+管理后台「设置 → HTTPS」可开启 HTTPS：
+
+- 关闭时保持当前 HTTP 监听；
+- 开启后，原 HTTP 端口只负责 301 跳转到 `https://<host>:8443`（端口可配置）；
+- 证书由 home-gate 在数据目录 `tls/` 下自动生成，包含 localhost、主机名、本机网卡 IP 和 `-issuer` 主机名；
+- 首次访问需要手动信任自签名证书；浏览器摄像头也要求 HTTPS，所以人脸登录建议在开启 HTTPS 后使用；
+- 修改开关或端口后需要重启 home-gate 服务生效。
+
+### 人脸识别登录
+
+可选对接 [face-recognition-server](https://github.com/LinuxSuRen/face-recognition-server) 的对外 API：
+
+1. 在 face-recognition-server 的「系统管理 → 对外接口令牌」创建包含 `identify` 和 `enroll` scope 的令牌；
+2. 在 home-gate「设置 → 人脸识别登录」填写服务地址和 Token，按需调整相似度阈值与区分度；
+3. 普通用户登录后，从右上角菜单「我的人脸」采集 1～3 张照片，数据会发送到人脸服务保存；
+4. 登录页勾选启用后会出现「刷脸登录」，使用 1:N 识别，无需用户名。
+
+说明：
+
+- 管理员账号禁止刷脸和录入人脸，必须使用密码登录；
+- home-gate 不保存人脸图片，只做转发；图片保存在 face-recognition-server；
+- 当前版本使用单张图片识别，未启用活体检测，建议仅在可信局域网内开启，并保留密码登录作为兜底。
 
 ## 接入一个系统（应用视角）
 

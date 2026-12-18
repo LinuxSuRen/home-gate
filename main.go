@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,11 +118,50 @@ func main() {
 	if addrShown == "" || addrShown[0] == ':' {
 		addrShown = "localhost" + addrShown
 	}
+	httpsEnabled := db.GetSetting("https_enabled") == "true"
+	httpsPort := db.GetSettingInt("https_port", 8443)
+	httpsAddr := fmt.Sprintf(":%d", httpsPort)
+	if httpsEnabled {
+		if portOf(*addr) == httpsPort {
+			log.Fatalf("HTTPS 端口 %d 不能与 HTTP 监听端口相同", httpsPort)
+		}
+		certFile, keyFile, err := httpserver.EnsureSelfSignedCert(
+			filepath.Join(*dataDir, "tls"),
+			append([]string{*issuer}, splitNonEmpty(*issuerAliases)...)...)
+		if err != nil {
+			log.Fatalf("生成自签名证书失败: %v", err)
+		}
+		log.Printf("home-gate %s 启动: https://localhost:%d (%s)", version.Version, httpsPort, certFile)
+		log.Printf("HTTP → HTTPS 跳转: http://%s", addrShown)
+		if os.Getenv("GATE_RESTART") == "1" {
+			waitForPortFree(*addr)
+			waitForPortFree(httpsAddr)
+		}
+		go func() {
+			log.Fatal(http.ListenAndServe(*addr, httpserver.HTTPSRedirectHandler(httpsPort)))
+		}()
+		log.Fatal(http.ListenAndServeTLS(httpsAddr, certFile, keyFile, srv.Handler()))
+		return
+	}
 	if os.Getenv("GATE_RESTART") == "1" {
 		waitForPortFree(*addr) // 自更新重启：等旧进程释放端口
 	}
 	log.Printf("home-gate %s 启动: http://%s", version.Version, addrShown)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
+}
+
+func portOf(addr string) int {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		// 支持 ":8443" 这种没有主机部分的写法
+		if strings.HasPrefix(addr, ":") {
+			port = strings.TrimPrefix(addr, ":")
+		} else {
+			return 0
+		}
+	}
+	n, _ := strconv.Atoi(port)
+	return n
 }
 
 // splitNonEmpty 按逗号切分并忽略空项，避免空 flag 产生一个空元素。

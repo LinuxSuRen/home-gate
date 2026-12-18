@@ -16,6 +16,16 @@ const httpProxyUsername = ref('')
 const httpProxyPassword = ref('')
 const httpProxyPasswordSet = ref(false)
 const httpProxySaving = ref(false)
+const httpsEnabled = ref(false)
+const httpsPort = ref(8443)
+const httpsSaving = ref(false)
+const faceLoginEnabled = ref(false)
+const faceServerURL = ref('')
+const faceAPIToken = ref('')
+const faceTokenSet = ref(false)
+const faceThreshold = ref(0.45)
+const faceMargin = ref(0.05)
+const faceSaving = ref(false)
 const oidcEndpoints = ref({})
 const saving = ref(false)
 const sessionTTL = ref(24)
@@ -36,6 +46,13 @@ onMounted(async () => {
     httpProxyURL.value = s.http_proxy_url || ''
     httpProxyUsername.value = s.http_proxy_username || ''
     httpProxyPasswordSet.value = !!s.http_proxy_password_set
+    httpsEnabled.value = !!s.https_enabled
+    httpsPort.value = s.https_port || 8443
+    faceLoginEnabled.value = !!s.face_login_enabled
+    faceServerURL.value = s.face_server_url || ''
+    faceTokenSet.value = !!s.face_api_token_set
+    faceThreshold.value = s.face_threshold || 0.45
+    faceMargin.value = s.face_margin !== undefined ? s.face_margin : 0.05
     sessionTTL.value = s.session_ttl_hours || 24
     oidcEndpoints.value = { ...(s.oidc_endpoints || {}), scope: s.oidc_scope || 'openid profile email' }
   } catch (e) {
@@ -157,6 +174,41 @@ async function saveHTTPProxy() {
     ElMessage.error(e.message)
   } finally {
     httpProxySaving.value = false
+  }
+}
+
+async function saveHTTPS() {
+  httpsSaving.value = true
+  try {
+    await saveSettings({
+      https_enabled: httpsEnabled.value,
+      https_port: Number(httpsPort.value),
+    })
+    ElMessage.success('已保存，重启 home-gate 服务后生效')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    httpsSaving.value = false
+  }
+}
+
+async function saveFace() {
+  faceSaving.value = true
+  try {
+    await saveSettings({
+      face_login_enabled: faceLoginEnabled.value,
+      face_server_url: faceServerURL.value.trim(),
+      face_api_token: faceAPIToken.value,
+      face_threshold: Number(faceThreshold.value),
+      face_margin: Number(faceMargin.value),
+    })
+    if (faceAPIToken.value) faceTokenSet.value = true
+    faceAPIToken.value = ''
+    ElMessage.success('已保存')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    faceSaving.value = false
   }
 }
 
@@ -286,6 +338,57 @@ async function save() {
       </el-form-item>
       <el-form-item>
         <el-button type="primary" :loading="httpProxySaving" @click="saveHTTPProxy">保存</el-button>
+      </el-form-item>
+    </el-form>
+
+    <h3>HTTPS</h3>
+    <p class="dim">
+      开启后，当前 HTTP 地址会自动 301 跳转到 HTTPS；证书由 home-gate 自己在数据目录生成，
+      首次访问时浏览器会提示自签名证书，需要手动信任。保存后需重启服务生效。
+    </p>
+    <el-form label-width="110px" style="max-width: 720px">
+      <el-form-item label="启用 HTTPS">
+        <el-switch v-model="httpsEnabled" />
+      </el-form-item>
+      <el-form-item label="HTTPS 端口">
+        <el-input-number v-model="httpsPort" :min="1" :max="65535" />
+        <span class="dim" style="margin-left: 8px">默认 8443，不能与 HTTP 端口相同</span>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="httpsSaving" @click="saveHTTPS">保存</el-button>
+      </el-form-item>
+    </el-form>
+
+    <h3>人脸识别登录</h3>
+    <p class="dim">
+      对接 face-recognition-server 的对外 API，需在对方系统创建包含 <code>identify</code> 和
+      <code>enroll</code> scope 的令牌。开启后登录页显示「刷脸登录」，普通用户可在右上角菜单录入人脸；
+      管理员账号禁止刷脸。浏览器摄像头需要 HTTPS。
+    </p>
+    <el-form label-width="120px" style="max-width: 720px">
+      <el-form-item label="启用刷脸登录">
+        <el-switch v-model="faceLoginEnabled" />
+      </el-form-item>
+      <el-form-item label="服务地址">
+        <el-input v-model="faceServerURL" placeholder="http://192.168.1.10:8090" />
+      </el-form-item>
+      <el-form-item label="API Token">
+        <el-input
+          v-model="faceAPIToken"
+          type="password"
+          show-password
+          :placeholder="faceTokenSet ? '已保存，留空表示不修改' : 'face_...'"
+        />
+      </el-form-item>
+      <el-form-item label="相似度阈值">
+        <el-input-number v-model="faceThreshold" :min="0.3" :max="0.9" :step="0.01" />
+      </el-form-item>
+      <el-form-item label="区分度">
+        <el-input-number v-model="faceMargin" :min="0" :max="0.3" :step="0.01" />
+        <span class="dim" style="margin-left: 8px">Top1 与 Top2 的最小差距</span>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="faceSaving" @click="saveFace">保存</el-button>
       </el-form-item>
     </el-form>
 

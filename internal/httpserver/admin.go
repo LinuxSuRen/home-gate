@@ -476,6 +476,15 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request, 
 		"github_client_id": gh.ClientID, "github_mode": gh.Mode,
 		"github_enabled":  gh.enabled(),
 		"github_callback": base + "/api/auth/github/callback",
+		// HTTPS 开关：保存后需重启 home-gate 生效
+		"https_enabled": s.db.GetSetting("https_enabled") == "true",
+		"https_port":    s.db.GetSettingInt("https_port", 8443),
+		// 人脸识别登录（face-recognition-server 对外 API）
+		"face_login_enabled": s.db.GetSetting("face_login_enabled") == "true",
+		"face_server_url":    s.db.GetSetting("face_server_url"),
+		"face_api_token_set": s.db.GetSetting("face_api_token") != "",
+		"face_threshold":     settingFloat(s, "face_threshold", 0.45),
+		"face_margin":        settingFloat(s, "face_margin", 0.05),
 		// 登录会话有效时长（小时）：默认 24（当天有效），管理员可调
 		"session_ttl_hours": s.db.GetSettingInt("session_ttl_hours", 24),
 		// 飞书登录回调地址：需加入飞书开放平台应用的重定向 URL 白名单
@@ -494,15 +503,22 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request, 
 
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request, admin *model.User) {
 	var req struct {
-		FeishuAppID        string  `json:"feishu_app_id"`
-		FeishuAppSecret    string  `json:"feishu_app_secret"`
-		HTTPProxyURL       *string `json:"http_proxy_url"`
-		HTTPProxyUsername  *string `json:"http_proxy_username"`
-		HTTPProxyPassword  *string `json:"http_proxy_password"`
-		GithubClientID     *string `json:"github_client_id"`
-		GithubClientSecret *string `json:"github_client_secret"`
-		GithubMode         *string `json:"github_mode"`
-		SessionTTLHours    *int    `json:"session_ttl_hours"`
+		FeishuAppID        string   `json:"feishu_app_id"`
+		FeishuAppSecret    string   `json:"feishu_app_secret"`
+		HTTPProxyURL       *string  `json:"http_proxy_url"`
+		HTTPProxyUsername  *string  `json:"http_proxy_username"`
+		HTTPProxyPassword  *string  `json:"http_proxy_password"`
+		GithubClientID     *string  `json:"github_client_id"`
+		GithubClientSecret *string  `json:"github_client_secret"`
+		GithubMode         *string  `json:"github_mode"`
+		HTTPSEnabled       *bool    `json:"https_enabled"`
+		HTTPSPort          *int     `json:"https_port"`
+		FaceLoginEnabled   *bool    `json:"face_login_enabled"`
+		FaceServerURL      *string  `json:"face_server_url"`
+		FaceAPIToken       *string  `json:"face_api_token"`
+		FaceThreshold      *float64 `json:"face_threshold"`
+		FaceMargin         *float64 `json:"face_margin"`
+		SessionTTLHours    *int     `json:"session_ttl_hours"`
 	}
 	if err := readJSONBody(r, &req); err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
@@ -602,6 +618,72 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request, adm
 			return
 		}
 		detail += "GitHub Client Secret "
+	}
+	if req.HTTPSEnabled != nil {
+		if err := s.db.SetSetting("https_enabled", strconv.FormatBool(*req.HTTPSEnabled)); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "HTTPS 开关 "
+	}
+	if req.HTTPSPort != nil {
+		if *req.HTTPSPort < 1 || *req.HTTPSPort > 65535 {
+			apiError(w, http.StatusBadRequest, "invalid_request", "HTTPS 端口需在 1～65535 之间")
+			return
+		}
+		if err := s.db.SetSetting("https_port", strconv.Itoa(*req.HTTPSPort)); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "HTTPS 端口 "
+	}
+	if req.FaceLoginEnabled != nil {
+		if err := s.db.SetSetting("face_login_enabled", strconv.FormatBool(*req.FaceLoginEnabled)); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "人脸登录开关 "
+	}
+	if req.FaceServerURL != nil {
+		normalized, err := normalizeFaceURL(*req.FaceServerURL)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if err := s.db.SetSetting("face_server_url", normalized); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "人脸服务地址 "
+	}
+	if req.FaceAPIToken != nil && *req.FaceAPIToken != "" {
+		if err := s.db.SetSetting("face_api_token", *req.FaceAPIToken); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "人脸 API Token "
+	}
+	if req.FaceThreshold != nil {
+		if *req.FaceThreshold <= 0 || *req.FaceThreshold > 1 {
+			apiError(w, http.StatusBadRequest, "invalid_request", "人脸相似度阈值需在 0～1 之间")
+			return
+		}
+		if err := s.db.SetSetting("face_threshold", strconv.FormatFloat(*req.FaceThreshold, 'f', 3, 64)); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "人脸阈值 "
+	}
+	if req.FaceMargin != nil {
+		if *req.FaceMargin < 0 || *req.FaceMargin > 1 {
+			apiError(w, http.StatusBadRequest, "invalid_request", "人脸区分度需在 0～1 之间")
+			return
+		}
+		if err := s.db.SetSetting("face_margin", strconv.FormatFloat(*req.FaceMargin, 'f', 3, 64)); err != nil {
+			apiError(w, http.StatusInternalServerError, "server_error", "保存设置失败")
+			return
+		}
+		detail += "人脸区分度 "
 	}
 	if detail == "" {
 		detail = "无变更"
