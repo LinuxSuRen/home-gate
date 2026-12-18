@@ -21,7 +21,7 @@
 
 - 门户是唯一登录点：登录 gate 后访问任一子系统，子系统重定向到 `/oauth2/authorize`，gate 检测到已有会话即免登录发授权码（SSO）。
 - 登出：RP-initiated logout，销毁 gate 会话并回跳 `post_logout_redirect_uri`。
-- 身份源：本地账号（admin 兜底运维）+ 飞书 / GitHub 上游联邦登录。
+- 身份源：本地账号（admin 兜底运维）+ 飞书 / GitHub 上游联邦登录 + 可选人脸识别登录。
 
 ## 2. 关键决策（已与研发确认）
 
@@ -73,9 +73,14 @@
 - `GET /api/auth/github/enabled`：公开探测 GitHub 登录是否启用及当前模式（device / oauth）
 - `GET /api/auth/github/start`、`GET /api/auth/github/callback`：OAuth 授权码模式（需公网回调）
 - `POST /api/auth/github/device/start`、`POST /api/auth/github/device/poll`：设备码模式（CLI / 局域网，无需公网回调）
+- `GET /api/auth/face/enabled`：公开探测人脸登录是否启用
+- `POST /api/auth/face/login`：1:N 刷脸登录（图片转发到 face-recognition-server，管理员禁用）
+- `GET /api/auth/face/status`、`POST/DELETE /api/auth/face/enroll`：登录用户的人脸录入状态 / 录入 / 移除
 - `GET /api/apps`：已接入系统卡片（来自 Client.portal_url），需登录
 - `GET /api/public/links`：匿名可访问的公开链接卡片（`active=true` 且 `public=true`），无需会话
 - 管理端（admin 组）：`/api/admin/users`、`/api/admin/groups`、`/api/admin/clients`（吊销/重置 secret）、`/api/admin/initial-tokens`、`/api/admin/audit`、`/api/admin/settings`（飞书 / GitHub 上游凭据、出站 HTTP 代理）
+
+设置项新增：`https_enabled` / `https_port`（自签名 HTTPS 与跳转）、`face_login_enabled` / `face_server_url` / `face_api_token` / `face_threshold` / `face_margin`（人脸登录）。
 
 ## 7. 应用接入改造
 

@@ -3,11 +3,12 @@ import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import {
-  getMe, logout, changePassword, feishuLoginURL,
+  getMe, logout, changePassword, feishuLoginURL, getFaceEnabled,
 } from './api'
 import LoginView from './views/LoginView.vue'
 import PortalView from './views/PortalView.vue'
 import AdminView from './views/AdminView.vue'
+import FaceSettingsDialog from './components/FaceSettingsDialog.vue'
 
 const loading = ref(true)
 const me = ref(null)
@@ -15,6 +16,8 @@ const loginPage = ref(isLoginPath())
 const adminTab = ref(false)
 const nextURL = ref('/')
 const showChangePwd = ref(false)
+const showFace = ref(false)
+const faceEnabled = ref(false)
 const pwdForm = ref({ old_password: '', new_password: '', confirm: '' })
 
 // 登录页独立成 /login 路由（后端 OAuth 未登录跳转也指向这里）；
@@ -43,17 +46,29 @@ onMounted(async () => {
   if (me.value && me.value.must_change_password) {
     showChangePwd.value = true
   }
+  await refreshFaceEnabled()
 })
 
 async function handleLoginSuccess(user) {
   me.value = user
   loginPage.value = false
+  await refreshFaceEnabled()
   if (user.must_change_password) {
     history.replaceState(null, '', '/')
     showChangePwd.value = true
     return
   }
   goNext()
+}
+
+async function refreshFaceEnabled() {
+  faceEnabled.value = false
+  if (!me.value || isAdmin.value) return
+  try {
+    faceEnabled.value = await getFaceEnabled()
+  } catch {
+    faceEnabled.value = false
+  }
 }
 
 // 右上角「登录」：带上当前地址，登录后回到原页面
@@ -73,6 +88,7 @@ function goNext() {
 
 function handleUserCommand(cmd) {
   if (cmd === 'change-password') showChangePwd.value = true
+  else if (cmd === 'my-face') showFace.value = true
   else if (cmd === 'logout') handleLogout()
 }
 
@@ -84,6 +100,7 @@ async function handleLogout() {
   }
   me.value = null
   adminTab.value = false
+  faceEnabled.value = false
 }
 
 async function handleChangePwd() {
@@ -157,7 +174,8 @@ async function handleChangePwd() {
               <el-dropdown-item disabled>
                 {{ me.name || me.username }}（{{ (me.groups || []).join('、') || '未分组' }}）
               </el-dropdown-item>
-              <el-dropdown-item divided command="change-password">修改密码</el-dropdown-item>
+              <el-dropdown-item v-if="faceEnabled && !isAdmin" divided command="my-face">我的人脸</el-dropdown-item>
+              <el-dropdown-item :divided="!(faceEnabled && !isAdmin)" command="change-password">修改密码</el-dropdown-item>
               <el-dropdown-item command="logout">退出登录</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -196,6 +214,8 @@ async function handleChangePwd() {
       <el-button type="primary" @click="handleChangePwd">保存</el-button>
     </template>
   </el-dialog>
+
+  <FaceSettingsDialog v-if="me" v-model="showFace" />
 </template>
 
 <style scoped>

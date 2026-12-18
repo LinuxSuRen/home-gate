@@ -11,6 +11,7 @@ async function request(path, options = {}, timeoutMs = 15000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   const method = (options.method || 'GET').toUpperCase()
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
   try {
     const resp = await fetch(path, {
       ...options,
@@ -19,7 +20,7 @@ async function request(path, options = {}, timeoutMs = 15000) {
         ...(method !== 'GET' && method !== 'HEAD'
           ? { 'X-Requested-With': 'XMLHttpRequest' }
           : {}),
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
         ...(options.headers || {}),
       },
     })
@@ -80,6 +81,26 @@ export const pollGithubDevice = (id) =>
     method: 'POST',
     body: JSON.stringify({ id }),
   })
+
+// ---- 人脸登录 ----
+export const getFaceEnabled = () =>
+  request('/api/auth/face/enabled').then((d) => !!(d && d.enabled))
+
+function faceForm(image) {
+  const form = new FormData()
+  form.append('image', image, 'face.jpg')
+  return form
+}
+
+export const faceLogin = (image) =>
+  request('/api/auth/face/login', { method: 'POST', body: faceForm(image) }, 30000)
+export const getFaceStatus = () => request('/api/auth/face/status')
+export const enrollFace = (images) => {
+  const form = new FormData()
+  images.forEach((image, index) => form.append('image', image, `face-${index}.jpg`))
+  return request('/api/auth/face/enroll', { method: 'POST', body: form }, 60000)
+}
+export const deleteFace = () => request('/api/auth/face/enroll', { method: 'DELETE' })
 
 // ---- 应用入口 ----
 export const getApps = () => request('/api/apps')

@@ -1,10 +1,11 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, nextTick, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import {
   login, feishuLoginURL, getFeishuEnabled, getVersion,
   getGithubEnabled, githubLoginURL, startGithubDevice, pollGithubDevice,
+  getFaceEnabled, faceLogin,
 } from '../api'
 
 const props = defineProps({ next: { type: String, default: '/' } })
@@ -19,6 +20,13 @@ const versionText = ref('')
 const githubDlg = ref(false)
 const githubFlow = ref(null)
 const githubError = ref('')
+const faceEnabled = ref(false)
+const faceDlg = ref(false)
+const faceVideo = ref(null)
+const faceError = ref('')
+const faceBusy = ref(false)
+const faceStarting = ref(false)
+let faceStream = null
 let githubTimer = null
 let githubFlowID = ''
 let githubInterval = 5
@@ -37,6 +45,11 @@ onMounted(async () => {
     githubEnabled.value = false
   }
   try {
+    faceEnabled.value = await getFaceEnabled()
+  } catch {
+    faceEnabled.value = false
+  }
+  try {
     const v = await getVersion()
     versionText.value = v.version || ''
   } catch {
@@ -47,7 +60,10 @@ onMounted(async () => {
   }
 })
 
-onUnmounted(stopGithubPolling)
+onUnmounted(() => {
+  stopGithubPolling()
+  stopFaceCamera()
+})
 
 function goFeishu() {
   location.href = feishuLoginURL(props.next)
@@ -120,6 +136,87 @@ function openGithubPage() {
   }
 }
 
+function openFaceLogin() {
+  faceError.value = ''
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    ElMessage.error('当前页面不是 HTTPS，浏览器不允许访问摄像头；请使用 HTTPS 访问门户')
+    return
+  }
+  faceDlg.value = true
+  nextTick(startFaceCamera)
+}
+
+async function startFaceCamera() {
+  stopFaceCamera()
+  faceStarting.value = true
+  faceError.value = ''
+  for (let i = 0; i < 20 && !faceVideo.value; i++) {
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  if (!faceVideo.value) {
+    faceError.value = '摄像头组件尚未就绪，请重试'
+    faceStarting.value = false
+    return
+  }
+  try {
+    faceStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false,
+    })
+    if (faceVideo.value) {
+      faceVideo.value.srcObject = faceStream
+      await faceVideo.value.play()
+    }
+  } catch {
+    faceError.value = '无法打开摄像头，请检查浏览器权限'
+  } finally {
+    faceStarting.value = false
+  }
+}
+
+function stopFaceCamera() {
+  if (faceStream) {
+    faceStream.getTracks().forEach((track) => track.stop())
+    faceStream = null
+  }
+  if (faceVideo.value) {
+    faceVideo.value.srcObject = null
+  }
+}
+
+function closeFaceDialog() {
+  faceDlg.value = false
+  stopFaceCamera()
+}
+
+async function captureFace() {
+  if (!faceVideo.value || !faceVideo.value.videoWidth) {
+    faceError.value = '摄像头画面尚未就绪，请稍后重试'
+    return
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = faceVideo.value.videoWidth
+  canvas.height = faceVideo.value.videoHeight
+  canvas.getContext('2d').drawImage(faceVideo.value, 0, 0)
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9))
+  if (!blob) {
+    faceError.value = '无法获取摄像头画面，请重试'
+    return
+  }
+  faceBusy.value = true
+  faceError.value = ''
+  try {
+    const user = await faceLogin(blob)
+    closeFaceDialog()
+    emit('success', user)
+  } catch (e) {
+    faceError.value = e.message
+  } finally {
+    faceBusy.value = false
+  }
+}
+
 async function submit() {
   if (!username.value || !password.value) {
     ElMessage.warning('请输入用户名和密码')
@@ -146,6 +243,12 @@ async function submit() {
       </div>
       <h2 class="login-title">Home Gate</h2>
       <p class="dim" style="margin-top: -8px">统一登录，一次登录访问所有系统</p>
+      <template v-if="faceEnabled">
+        <el-button type="primary" size="large" style="width: 100%" @click="openFaceLogin">
+          刷脸登录
+        </el-button>
+        <el-divider>或使用账号密码</el-divider>
+      </template>
       <el-form @submit.prevent="submit">
         <el-form-item>
           <el-input v-model="username" placeholder="用户名" size="large" @keyup.enter="submit" />
@@ -201,6 +304,26 @@ async function submit() {
       <template #footer>
         <el-button @click="githubDlg = false">取消</el-button>
         <el-button type="primary" @click="openGithubPage">打开 GitHub</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="faceDlg"
+      title="刷脸登录"
+      width="480px"
+      :close-on-click-modal="false"
+      @closed="stopFaceCamera"
+    >
+      <el-alert v-if="faceError" :title="faceError" type="error" :closable="false" show-icon />
+      <video ref="faceVideo" class="face-video" autoplay playsinline muted />
+      <p v-if="faceStarting" class="dim">正在打开摄像头…</p>
+      <p v-else class="dim">
+        请正对摄像头，保持光线充足。照片仅用于本次识别，不会保存在 home-gate。
+      </p>
+      <template #footer>
+        <el-button @click="closeFaceDialog">取消</el-button>
+        <el-button v-if="faceError" @click="startFaceCamera">重试</el-button>
+        <el-button type="primary" :loading="faceBusy" @click="captureFace">拍摄并登录</el-button>
       </template>
     </el-dialog>
   </div>
@@ -259,5 +382,14 @@ async function submit() {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.face-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  margin: 12px 0;
+  border-radius: 8px;
+  background: #111;
+  object-fit: cover;
 }
 </style>
